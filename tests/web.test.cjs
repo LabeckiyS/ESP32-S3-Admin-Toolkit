@@ -196,3 +196,28 @@ test('Mode select always emits either FAST or FULL, never a third hardware mode'
   assert.equal(r.env.writes.at(-1),'RUN|EN|FULL');
   assert.ok(!r.env.writes.some(x=>x.includes('HARDWARE')));
 });
+
+test('The page contains only two diagnostics and a copyable text report, with no PC register', () => {
+  const page = fs.readFileSync(path.join(__dirname,'../web/index.html'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname,'../web/style.css'), 'utf8');
+  assert.match(page,/value="fast" selected/);
+  assert.match(page,/value="full"/);
+  assert.equal((page.match(/<option value="(?:fast|full)"/g)||[]).length,2);
+  assert.match(page,/id="copy-report"/);
+  assert.match(page,/id="report-text"/);
+  for (const removed of ['registry-panel','registry-export','registry-clear','registry-rows',
+    'add-to-registry','inventory.js','.xlsx','Реестр компьютеров']) {
+    assert.ok(!page.includes(removed), 'UI still includes '+removed);
+  }
+  assert.doesNotMatch(source,/addHardwareToRegistry|hardwareRegistry|localStorage|registry-panel/);
+  assert.doesNotMatch(css,/\.registry-scroll|\.registry-table/);
+});
+
+test('Fresh and stored reports still display and remain copyable without any registry', () => {
+  const r = makeRuntime();
+  r.get("showReport({mode:'fast',collectedAt:'2026-11-29T05:30:00Z',system:{computerName:'TEST-PC'},cpu:[{Name:'Pentium'}]})");
+  assert.equal(r.elements.get('summary').hidden, false);
+  assert.match(r.elements.get('report-text').value,/TEST-PC/);
+  assert.match(r.elements.get('report-text').value,/Pentium/);
+  assert.match(r.elements.get('report-origin').textContent,/Последний сохранённый отчёт/);
+});

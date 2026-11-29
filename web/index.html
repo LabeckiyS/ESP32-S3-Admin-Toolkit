@@ -100,22 +100,8 @@
       <p class="muted small" id="report-origin" role="status" aria-live="polite">Отчёт из памяти ESP32; сверяй имя ПК и время сбора.</p>
       <p class="muted small">Отчёт представлен обычным текстом. Можно выделить его вручную или нажать кнопку копирования. Скачивание файлов не используется.</p>
       <textarea id="report-text" readonly rows="22" spellcheck="false" aria-label="Полный технический отчёт для копирования"></textarea>
-      <div class="toolbar wrap"><button id="copy-report" class="secondary">Копировать весь отчёт</button><button id="add-to-registry" class="secondary" hidden>Добавить ПК в реестр</button></div>
+      <div class="toolbar wrap"><button id="copy-report" class="secondary">Копировать весь отчёт</button></div>
       <p class="muted small" id="copy-status" role="status"></p>
-    </section>
-    <section class="card" id="registry-panel">
-      <h2>Реестр компьютеров</h2>
-      <p class="muted small">После новой успешной базовой или расширенной диагностики характеристики ПК обновляются в реестре этого телефона. Excel можно выгрузить в любое время.</p>
-      <p class="muted" id="registry-count">В реестре: 0 ПК</p>
-      <div class="toolbar wrap">
-        <button type="button" id="registry-export">Скачать Excel (.xlsx)</button>
-        <button type="button" class="secondary" id="registry-clear">Очистить реестр</button>
-      </div>
-      <p class="muted small" id="registry-status" role="status"></p>
-      <div class="registry-scroll"><table class="registry-table" aria-label="Реестр компьютеров">
-        <thead><tr><th>Имя ПК</th><th>Процессор</th><th>ОЗУ</th><th>Диски</th><th>IPv4</th><th>MAC</th><th>Дата</th><th></th></tr></thead>
-        <tbody id="registry-rows"></tbody>
-      </table></div>
     </section>
     <section class="card"><h2>Журнал диагностики</h2><pre id="log" aria-live="polite">Ожидается подключение устройства.</pre></section>
     <p class="foot">Диагностика запускается кнопкой «Старт» на разблокированном компьютере. Результаты доступны для копирования из технического отчёта.</p>
@@ -123,8 +109,7 @@
   <p class="foot">Панель загружается с GitHub Pages, но текст клавиатуры и отчёты по сети GitHub не отправляются: обмен с прибором идёт напрямую через Web Bluetooth.</p>
 </main>
 <script src="report.js?v=060" defer></script>
-<script src="inventory.js?v=060" defer></script>
-<script src="app.js?v=060" defer></script>
+<script src="app.js?v=061" defer></script>
 <script src="keyboard.js?v=041" defer></script>
 </body>
 </html>

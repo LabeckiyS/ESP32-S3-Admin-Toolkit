@@ -127,13 +127,6 @@ function finishReport() {
   try {
     report = { object: JSON.parse(decoder.decode(bytes)), bytes };
     showReport(report.object);
-    // A verified, freshly completed diagnostic is saved to the phone's PC
-    // register; a standalone GET of a previous ESP32 report is not.
-    if (scanCompletedThisConnection && ['fast','full'].includes(report.object.mode) &&
-        typeof addHardwareToRegistry === 'function') {
-      addHardwareToRegistry(report.object);
-      scanCompletedThisConnection = false;
-    }
     progress(t.size, t.size);
     $('detail').textContent = `Проверен CRC32 · ${t.size} байт · данные получены`; log('Отчёт получен и проверен.');
   } catch (err) { log('Ошибка JSON: ' + err.message); }
@@ -151,7 +144,6 @@ function showReport(data) {
   $('report-text').value = formatTechnicalReport(data);
   $('copy-status').textContent = '';
   $('summary').hidden = false;
-  $('add-to-registry').hidden = !['fast','full','hardware'].includes(data?.mode);
 }
 function disconnect() {
   if (tx?.removeEventListener) tx.removeEventListener('characteristicvaluechanged', onFrame);
