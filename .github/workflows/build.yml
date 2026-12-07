@@ -1,7 +1,7 @@
 name: Verify project
 on:
   push:
-    branches: [main]
+    branches: [main, 'diagnostics-*']
   pull_request:
 jobs:
   checks:

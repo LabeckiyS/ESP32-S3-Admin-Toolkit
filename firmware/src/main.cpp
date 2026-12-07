@@ -201,10 +201,9 @@ void usbCommand(const String &line) {
     closeUpload(false);
     if (!valid) { LittleFS.remove(cfg::kTemp); usbReply("ERR|CRC_OR_LENGTH"); return; }
     // Preserve last valid report until a complete replacement is available.
-    // LittleFS rename replacement behavior varies; first delete the old report.
+    // LittleFS atomically replaces the old file on rename.
     if (sendFile) sendFile.close();
     transferActive = false;
-    LittleFS.remove(cfg::kReport);
     if (!LittleFS.rename(cfg::kTemp, cfg::kReport)) {
       usbReply("ERR|RENAME"); return;
     }

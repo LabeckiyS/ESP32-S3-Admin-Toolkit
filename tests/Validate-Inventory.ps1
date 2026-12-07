@@ -30,3 +30,32 @@ $decoded=ConvertFrom-Json ($strictUtf8.GetString($bytes))
 if ($decoded.pnp.devices.Count + $decoded.omitted.pnp -ne 160) { throw 'Incorrect omitted count' }
 if ($decoded.pnp.devices[0].name -ne $items[0].name) { throw 'Corrupt UTF-8' }
 Write-Output 'PowerShell syntax, native helper compilation, privacy filters and oversized report passed.'
+# Exercise acquisition and joining, including two identical display models in different ports.
+foreach ($name in 'Get-GpuInventory','Get-MonitorInventory','Read-MonitorText') {
+    $node = $ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true)
+    . ([scriptblock]::Create($node.Extent.Text))
+}
+$hardwareId = 'PCI\VEN_1234&DEV_9876&SUBSYS_12345678'
+$graphicsAdapters = @([pscustomobject]@{HardwareId=$hardwareId;DedicatedBytes=[long]24*1GB;SharedBytes=[long]16*1GB})
+$controllers = @([pscustomobject]@{Name='Fixture GPU';PNPDeviceID=$hardwareId;DriverDate=$null;AdapterCompatibility='Fixture';DriverVersion='1';VideoProcessor='test'})
+$displayModes = @{'DISPLAY\LAB\1'='2560 × 1440 @ 144 Hz'; 'DISPLAY\LAB\2'='1920 × 1080 @ 60 Hz'}
+function Get-CimInstance {
+    [CmdletBinding()] param([Parameter(Position=0)]$ClassName,$Namespace,$Filter)
+    switch ($ClassName) {
+        'Win32_VideoController' { $script:controllers }
+        'WmiMonitorID' {
+            foreach ($key in $displayModes.Keys) {
+                [pscustomobject]@{InstanceName=$key+'_0';UserFriendlyName=[int[]][char[]]'VG271U'
+                    ManufacturerName=[int[]][char[]]'LAB';SerialNumberID=@();YearOfManufacture=2022;Active=$true}
+            }
+        }
+        'Win32_PnPEntity' { foreach ($key in $displayModes.Keys) { [pscustomobject]@{DeviceID=$key;Name='Generic PnP Monitor'} } }
+    }
+}
+$gpu=@(Get-GpuInventory)
+if ($gpu.Count -ne 1 -or $gpu[0].DedicatedBytes -ne ([long]24*1GB)) { throw '64-bit DXGI join failed' }
+$script:controllers = @($controllers[0],$controllers[0])
+if (@(Get-GpuInventory | Where-Object DedicatedBytes -ne $null).Count) { throw 'Ambiguous PCI join' }
+$screens=@(Get-MonitorInventory)
+if ($screens.Count -ne 2 -or $screens[0].Name -ne 'VG271U' -or $screens[0].Mode -eq $screens[1].Mode) { throw 'EDID/PnP display join' }
+Write-Output 'Synthetic GPU and multiple-monitor joins passed.'
