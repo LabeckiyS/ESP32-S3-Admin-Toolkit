@@ -36,7 +36,7 @@ function Capture([string]$Module, [scriptblock]$Action) {
     } catch {
         $category = [string]$_.CategoryInfo.Category
         $status = if ($_.Exception -is [TimeoutException]) { 'timeout' } elseif ($_.Exception -is [UnauthorizedAccessException] -or $category -in 'PermissionDenied','SecurityError' -or $_.Exception.HResult -in -2147024891,-2147217405) { 'denied' }
-            elseif ($_.Exception -is [System.Management.Automation.CommandNotFoundException] -or $_.Exception -is [PlatformNotSupportedException]) { 'unsupported' }
+            elseif ($_.Exception.HResult -in -2147217394,-2147217392 -or $_.Exception -is [System.Management.Automation.CommandNotFoundException] -or $_.Exception -is [PlatformNotSupportedException]) { 'unsupported' }
             else { 'error' }
         [void]$moduleResults.Add(@{name=$Module; status=$status})
         return @{unavailable=$true; reason=$status; category=$category; errorType=$_.Exception.GetType().Name}
@@ -323,10 +323,19 @@ function Get-DiagnosticEvents {
     foreach ($e in $records) {
         $message = Protect-EventText $e.Message
         $key = '{0}|{1}|{2}|{3}|{4}' -f $e.LogName,$e.ProviderName,$e.Id,$e.Level,$message
+        $component = $null
+        if ($e.ProviderName -eq 'Service Control Manager') {
+            try {
+                $xml = [xml]$e.ToXml()
+                $field = $xml.SelectSingleNode("//*[local-name()='EventData']/*[local-name()='Data' and @Name='param1']")
+                if ($field) { $component = Protect-EventText $field.InnerText }
+            } catch {}
+        }
+        $key += '|' + $component
         if (!$groups.Contains($key)) {
             $groups[$key] = [ordered]@{LogName=$e.LogName; ProviderName=$e.ProviderName; Id=$e.Id
                 LevelDisplayName=$e.LevelDisplayName; TimeCreated=$e.TimeCreated.ToUniversalTime().ToString('o')
-                Message=$message; Count=0}
+                Message=$message; Component=$component; Count=0}
         }
         $groups[$key]['Count'] += 1
     }
@@ -341,6 +350,7 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 public static class InventoryDisplay {
+    [DllImport("kernel32.dll", SetLastError=true)] public static extern bool GetFirmwareType(out uint type);
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode)]
     static extern uint QueryDosDevice(string drive, System.Text.StringBuilder path, int size);
     public static string DevicePath(string drive) {
@@ -433,6 +443,13 @@ public static class InventoryDisplay {
 '@
 }
 
+function Receive-InventoryJob($job,[int]$seconds) {
+    try {
+        if (!(Wait-Job $job -Timeout $seconds)) { throw [TimeoutException]::new('Storage provider') }
+        Receive-Job $job -ErrorAction Stop
+    } finally { Remove-Job $job -Force -ErrorAction SilentlyContinue }
+}
+
 function Get-SmartSample($drive,$disks,$exe) {
     if (!$exe -or !$drive.SerialNumber -or $smartTimer.Elapsed.TotalSeconds -ge 12) { return }
     $id = $drive.SerialNumber.Trim()
@@ -467,7 +484,7 @@ function Get-SmartSample($drive,$disks,$exe) {
 function Get-VolumeInventory {
     $partitions = @()
     $disks = @()
-    try { $partitions = @(Get-Partition -ErrorAction Stop); $disks = @(Get-Disk -ErrorAction Stop) } catch {}
+    try { $partitions = @(Receive-InventoryJob (Get-Partition -AsJob -ErrorAction Stop) 5); $disks = @(Receive-InventoryJob (Get-Disk -AsJob -ErrorAction Stop) 5) } catch {}
     foreach ($v in Get-CimInstance Win32_LogicalDisk) {
         $numbers = @($partitions | Where-Object { $_.DriveLetter -and ([string]$_.DriveLetter + ':') -eq $v.DeviceID } |
             Select-Object -ExpandProperty DiskNumber -Unique)
@@ -517,7 +534,7 @@ function Get-HardwareDetails {
     $disks = Capture 'disks' {
         # Win32_DiskDrive.MediaType is often "Fixed hard disk media" for *any* SSD.
         $physical = @()
-        try { $physical = @(Get-PhysicalDisk -ErrorAction Stop | Where-Object { $_.Size -gt 0 }) }
+        try { $physical = @(Receive-InventoryJob (Get-PhysicalDisk -AsJob -ErrorAction Stop) 5 | Where-Object { $_.Size -gt 0 }) }
         catch { $physical = @() }
         if ($physical.Count -gt 0) {
             $smartTimer = [Diagnostics.Stopwatch]::StartNew()
@@ -527,7 +544,7 @@ function Get-HardwareDetails {
                 $installed = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'smartmontools\bin\smartctl.exe'
                 if (Test-Path -LiteralPath $installed -PathType Leaf) {
                     $smartExe = $installed
-                    try { $osDisks = @(Get-Disk -ErrorAction Stop) } catch {}
+                    try { $osDisks = @(Receive-InventoryJob (Get-Disk -AsJob -ErrorAction Stop) 5) } catch {}
                 }
             }
             @($physical | Select-Object -First 16 | ForEach-Object {
@@ -543,9 +560,9 @@ function Get-HardwareDetails {
                     Firmware = Read-Field $_ 'FirmwareVersion'
                     SerialNumber = Get-Serial (Read-Field $_ 'SerialNumber')
                     Smart = if ($smartExe) { Get-SmartSample $_ $osDisks $smartExe }
-                    Reliability = if ($Mode -eq 'Full') {
+                    Reliability = if ($Mode -eq 'Full' -and $smartTimer.Elapsed.TotalSeconds -lt 20) {
                         try {
-                            $_ | Get-StorageReliabilityCounter -ErrorAction Stop |
+                            Receive-InventoryJob (Get-StorageReliabilityCounter -PhysicalDisk $_ -AsJob -ErrorAction Stop) 3 |
                                 Select-Object Temperature,PowerOnHours,StartStopCycleCount,Wear,ReadErrorsUncorrected,WriteErrorsUncorrected
                         } catch { $null }
                     }
@@ -671,7 +688,7 @@ function Get-FirewallInventory {
     foreach ($entry in @(@{mask=1;name='Domain'},@{mask=2;name='Private'},@{mask=4;name='Public'})) {
         $mask = $entry.mask
         # NET_FW_ACTION (COM): 0=BLOCK, 1=ALLOW. Serialize names, not API-specific ordinals.
-        $actions = @('Block','Allow')
+        $actions = @{0='Block';1='Allow'}
         [ordered]@{Name=$entry.name; Active=[bool]($policy.CurrentProfileTypes -band $mask)
             Enabled=$policy.FirewallEnabled($mask)
             DefaultInboundAction=$actions[[int]$policy.DefaultInboundAction($mask)]
@@ -808,11 +825,15 @@ function Get-Inventory {
         }
     }
     $services = Capture 'services' {
-        $all = @(Get-CimInstance Win32_Service -Filter "StartMode='Auto' AND State<>'Running'" -ErrorAction Stop |
+        $services = @(Get-CimInstance Win32_Service -ErrorAction Stop)
+        $modes = [ordered]@{}
+        foreach ($g in $services | Group-Object StartMode) { $modes[$g.Name]=$g.Count }
+        $all = @($services | Where-Object { $_.StartMode -eq 'Auto' -and $_.State -ne 'Running' } |
             Sort-Object DisplayName)
         [ordered]@{
             total=$all.Count
             truncated=($all.Count -gt 25)
+            modes=$modes
             items=@($all | Select-Object -First 25 |
                 Select-Object Name, DisplayName, State, StartMode,ExitCode,ServiceSpecificExitCode,
                     @{N='DelayedAutoStart';E={Read-Field $_ 'DelayedAutoStart'}},
@@ -827,18 +848,23 @@ function Get-Inventory {
             Select-Object EnableLUA, ConsentPromptBehaviorAdmin
     }
     $bitLocker = Capture 'bitLocker' {
-        @(Get-BitLockerVolume -ErrorAction Stop |
-            Select-Object MountPoint, VolumeStatus, ProtectionStatus, EncryptionMethod)
+        # Query only volume status properties. No Get-BitLockerVolume key protectors or recovery data.
+        Get-CimInstance -Namespace 'root/CIMV2/Security/MicrosoftVolumeEncryption' -ClassName Win32_EncryptableVolume -Property DriveLetter,ConversionStatus,ProtectionStatus,EncryptionMethod -ErrorAction Stop |
+            Select-Object @{N='MountPoint';E={$_.DriveLetter}},@{N='VolumeStatus';E={$_.ConversionStatus}},ProtectionStatus,EncryptionMethod
     }
     $tpm = Capture 'tpm' {
+        if (!(Get-Command Get-Tpm -ErrorAction SilentlyContinue)) {
+            $devices = @(Get-CimInstance -Namespace root/cimv2/security/microsofttpm -ClassName Win32_Tpm -ErrorAction Stop)
+            if (!$devices.Count) { return @{TpmPresent=$false} }
+            return @{TpmPresent=$true; TpmEnabled=$devices[0].IsEnabled_InitialValue; SpecVersion=$devices[0].SpecVersion}
+        }
         $state=Get-Tpm -ErrorAction Stop | Select-Object TpmPresent, TpmReady, TpmEnabled, @{N='SpecVersion';E={$null}}
         try { $state.SpecVersion=(Get-CimInstance -Namespace root/cimv2/security/microsofttpm -ClassName Win32_Tpm).SpecVersion } catch {}
         $state
     }
     $firmwareMode = Capture 'firmwareMode' {
-        switch ((Get-ComputerInfo -Property BiosFirmwareType).BiosFirmwareType.ToString()) {
-            'Uefi' {'UEFI'} 'Bios' {'Legacy'} default {$null}
-        }
+        [uint32]$kind=0
+        if ([InventoryDisplay]::GetFirmwareType([ref]$kind)) { switch ($kind) { 1 {'Legacy'} 2 {'UEFI'} } }
     }
     $reboot = Capture 'reboot' { (New-Object -ComObject Microsoft.Update.SystemInfo).RebootRequired }
     $secureBoot = Capture 'secureBoot' { Confirm-SecureBootUEFI -ErrorAction Stop }

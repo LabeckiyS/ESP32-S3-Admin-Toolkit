@@ -46,6 +46,11 @@ function formatTechnicalReport(data) {
   const profiles = ['Public','Private','DomainAuthenticated'];
   const connectivity = ['Disconnected','NoTraffic','Subnet','LocalNetwork','Internet'];
   const decode = (value, names) => Number.isInteger(value) ? (names[value] ?? ('неизвестный код ' + value)) : value;
+  const linkSpeed = r => {
+    if (['Disconnected','Disabled','Not Present'].includes(r.Status)) return 'соединения нет';
+    if (typeof r.LinkSpeed !== 'number') return r.LinkSpeed;
+    return r.LinkSpeed >= 1e9 ? (r.LinkSpeed/1e9)+' Gbps' : (r.LinkSpeed/1e6)+' Mbps';
+  };
   const action = value => ({0:'не настроено',2:'разрешить',4:'блокировать',NotConfigured:'не настроено',Allow:'разрешить',Block:'блокировать'}[value] ?? null);
   const amount = value => typeof value === 'number' && Number.isFinite(value) && value >= 0;
   function printRam(r,i) {
@@ -93,7 +98,8 @@ function formatTechnicalReport(data) {
     field('Имя ПК',sys.computerName);
     field('Дата UTC',data.collectedAt);
     field('Windows',os.caption);
-    field('Сборка',os.build);
+    field('Версия Windows',os.version); field('Сборка',os.build);
+    field('Модель ПК',machine.model);
     field('Домен',machine.domainJoined);
     field('Материнская плата',[board.manufacturer,board.product].filter(Boolean).join(' '));
     field('ОЗУ всего',bytes(machine.totalMemory));
@@ -115,7 +121,7 @@ function formatTechnicalReport(data) {
       const ip=object(ips.find(x=>x.interfaceAlias===r.Name));
       details([['Устройство',r.InterfaceDescription],['MAC',r.MacAddress],['Состояние',r.Status],
         ['IPv4',addresses(ip.ipv4)],['Шлюз',addresses(ip.gateway)],
-        ['DNS',addresses(ip.dns)],['DHCP',ip.dhcp],['Скорость',r.LinkSpeed]]);
+        ['DNS',addresses(ip.dns)],['DHCP',ip.dhcp],['Скорость',linkSpeed(r)]]);
     });
     section('Локальные администраторы');
     const group=object(object(access.groups).administrators);
@@ -128,6 +134,7 @@ function formatTechnicalReport(data) {
     } else if (!unavailable(sec.defender, 'Антивирус')) {
       field('Защита в реальном времени', object(sec.defender).RealTimeProtectionEnabled);
     }
+    for (const [key,count] of Object.entries(object(data.omitted))) field('Пропущено при передаче ('+key+')',count);
     add('');
     return lines.join('\n');
   }
@@ -222,7 +229,7 @@ function formatTechnicalReport(data) {
     item(i, r.Name);
     details([['Устройство',r.InterfaceDescription],['MAC-адрес',r.MacAddress],
       ['Состояние',r.Status],['Физический адаптер',r.HardwareInterface],
-      ['Скорость канала',r.LinkSpeed],['Индекс',r.ifIndex]]);
+      ['Скорость канала',linkSpeed(r)],['Индекс',r.ifIndex]]);
   });
   sectionList('IP, шлюзы и DNS', object(data.network).ipConfig, (r,i) => {
     item(i, r.interfaceAlias);
@@ -251,6 +258,11 @@ function formatTechnicalReport(data) {
         ['Пароль последний раз задавался/менялся',u.passwordLastSet],
         ['Последний вход',u.lastLogon],['Может менять пароль',u.userMayChangePassword],
         ['Срок действия пароля',u.passwordExpires],['Источник',u.principalSource],['SID',u.sid]]);
+      if (u.sid) for (const [key,label] of [['administrators','Администраторы'],['remoteDesktopUsers','Пользователи RDP']]) {
+        const g=object(object(access.groups)[key]), members=array(g.members);
+        const found=members.some(m=>m.sid===u.sid);
+        field('Прямое членство: '+label,found ? true : (Number.isInteger(g.total) && g.total===members.length && members.every(m=>m.sid) ? false : null));
+      }
     });
   }
   const groups = object(access.groups);
@@ -326,8 +338,8 @@ function formatTechnicalReport(data) {
   }
   if(!unavailable(sec.bitLocker,'BitLocker')) {
     array(sec.bitLocker).forEach((raw,i)=>{const b=object(raw);item(i,b.MountPoint);
-      details([['Состояние тома',b.VolumeStatus],['Защита',b.ProtectionStatus],
-        ['Шифрование',b.EncryptionMethod]]);
+      details([['Состояние тома',decode(b.VolumeStatus,['расшифрован','зашифрован','шифруется','расшифровывается','шифрование приостановлено','расшифрование приостановлено'])],['Защита',decode(b.ProtectionStatus,['выключена','включена','неизвестно'])],
+        ['Шифрование',decode(b.EncryptionMethod,['без шифрования','AES-128 с diffuser','AES-256 с diffuser','AES-128','AES-256','аппаратное','XTS-AES-128','XTS-AES-256'])]]);
     });
   }
   if(!unavailable(sec.tpm,'TPM')) {
@@ -354,15 +366,19 @@ function formatTechnicalReport(data) {
   section('Автослужбы, которые сейчас не запущены');
   if(!unavailable(data.autoServicesNotRunning,'Автослужбы')) {
     field('Всего',sv.total);
+    if (sv.modes) {
+      const names={Auto:'автоматический',Manual:'ручной',Disabled:'отключён',Boot:'при загрузке',System:'системный'};
+      for (const [name,count] of Object.entries(sv.modes)) field('Всего служб, запуск '+(names[name]||name),count);
+    }
     if(sv.truncated)field('Пропущено служб',sv.total-array(sv.items).length);
     array(sv.items).forEach((raw,i)=>{const a=object(raw);
       item(i,a.DisplayName||a.Name);
-      details([['Служба',a.Name],['Состояние',a.State],['Тип запуска',a.DelayedAutoStart?'Auto (отложенный)':a.StartMode],['Есть триггеры',a.Trigger],['Код завершения',a.ExitCode]]);
+      details([['Служба',a.Name],['Состояние',a.State],['Тип запуска',a.DelayedAutoStart?'Auto (отложенный)':a.StartMode],['Есть триггеры',a.Trigger],['Код завершения',a.ExitCode],['Код службы',a.ServiceSpecificExitCode]]);
     });
   }
   sectionList('Ошибки системного журнала за 24 часа',data.systemErrors24h,(r,i)=>{
     item(i,[r.ProviderName,'ID '+val(r.Id)].join(' / '));
-    details([['Время',r.TimeCreated],['Уровень',r.LevelDisplayName],['Журнал',r.LogName],['Сообщение',r.Message],['Повторов в выборке',r.Count]]);
+    details([['Время',r.TimeCreated],['Уровень',r.LevelDisplayName],['Журнал',r.LogName],['Служба / устройство',r.Component],['Сообщение',r.Message],['Повторов в выборке',r.Count]]);
   });
   section('Итоговое состояние системы');
   const problems=array(data.disks).filter(d=>d.Smart?.Passed===false);

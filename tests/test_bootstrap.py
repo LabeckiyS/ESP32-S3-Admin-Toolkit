@@ -82,7 +82,7 @@ class BootstrapTests(unittest.TestCase):
         for expected in ('Get-LocalUser', 'Get-LocalGroupMember -SID', 'S-1-5-32-544',
                          'S-1-5-32-545', 'PasswordRequired', 'PasswordLastSet',
                          'MacAddress', 'Get-PnpDevice -PresentOnly', 'Get-HotFix',
-                         'Get-BitLockerVolume', 'Get-Tpm', 'Confirm-SecureBootUEFI'):
+                         'Win32_EncryptableVolume', 'Get-Tpm', 'Confirm-SecureBootUEFI'):
             self.assertIn(expected, source)
         self.assertNotIn('WriteAllText($txtPath', source)
         self.assertNotIn('WriteAllBytes($jsonPath', source)
