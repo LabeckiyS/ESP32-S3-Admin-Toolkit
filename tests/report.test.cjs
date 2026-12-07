@@ -99,3 +99,28 @@ test('Both basic and extended reports display exact memory and physical disk cla
     assert.ok(!text.includes('[object Object]'));
   }
 });
+
+test('Full 0.7 uses measured units, 64-bit VRAM and per-display identities', () => {
+  const text = format({schemaVersion:2, mode:'full', ram:[
+    {DeviceLocator:'A2',MemoryType:'DDR4',CapacityBytes:16*2**30,RatedMTs:3600,ConfiguredMTs:25966}],
+    gpu:[{Name:'RTX 3090',DedicatedBytes:24*2**30,MemorySource:'nvidia-smi'}],
+    monitors:[{Name:'VG271U'},{Name:'Office display'}], cpu:[{Name:'CPU',MaxClockSpeed:3401}],
+    volumes:[{DeviceID:'G:',Virtual:true,DriveType:3,SizeBytes:1000,FreeBytes:250}]});
+  for (const phrase of ['24.00 GiB','VG271U','Office display','MT/s: 3600','75.0%','виртуальный','MaxClockSpeed']) {
+    assert.ok(text.includes(phrase),phrase);
+  }
+  assert.doesNotMatch(text,/25966|Turbo.*3401/);
+});
+
+test('Missing SMART and denied BitLocker never imply health or unencrypted volume', () => {
+  const text = format({schemaVersion:2,disks:[{Model:'USB',BusType:'USB'}],
+    security:{bitLocker:{unavailable:true,reason:'denied'},antivirusProducts:[
+      {displayName:'Test AV',productState:1},{displayName:'Test AV',productState:1}],
+    firewall:[{Name:'Private',Enabled:true,DefaultInboundAction:0,DefaultOutboundAction:'Block'}]},
+    modules:[{name:'bitLocker',status:'denied'}]});
+  assert.match(text,/SMART: не определено/);
+  assert.match(text,/BitLocker: недостаточно прав/);
+  assert.match(text,/Входящие: не настроено/);
+  assert.match(text,/Исходящие: блокировать/);
+  assert.equal(text.split('Test AV').length,2);
+});

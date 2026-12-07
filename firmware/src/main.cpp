@@ -1,5 +1,5 @@
 /*
- * ESP32-S3 Admin Toolkit, firmware 0.4.0
+ * ESP32-S3 Admin Toolkit, firmware 0.7.0
  * Original implementation. No Wi-Fi, pairing, PIN, background script execution,
  * or unattended HID keystrokes. BLE RUN explicitly triggers a read-only PowerShell collector on an unlocked workstation.
  *
@@ -21,6 +21,7 @@
 #include <Adafruit_GFX.h>
 #include <Adafruit_ST7735.h>
 #include "cyber_star_v8_splash.h"
+#include "scan_confirmation.h"
 
 namespace cfg {
 constexpr char kName[] = "AdminToolkit-S3";
@@ -60,6 +61,9 @@ volatile bool requestStart = false;
 volatile bool requestStop = false;
 volatile int32_t ackedSeq = -1;
 volatile bool requestStatus = false;
+ScanConfirmation scanConfirmation;
+volatile uint32_t connectionNumber = 0;
+volatile uint32_t requestedConnection = 0;
 volatile bool requestRun = false;
 volatile bool requestRunFull = false;
 volatile bool requestEnglishRequired = false;
@@ -128,7 +132,7 @@ void closeUpload(bool removePartial) {
 }
 
 void usbCommand(const String &line) {
-  if (line == "PING") { usbReply("PONG|0.6.0"); return; }
+  if (line == "PING") { usbReply("PONG|0.7.0"); return; }
   if (line == "SCRIPT") {
     diagnosticStage = "COLLECTOR";
     // Explicitly requested after a BLE RUN; collector payload is build-time pinned.
@@ -237,6 +241,8 @@ class ServerEvents : public BLEServerCallbacks {
     bleAdvertiseAttempts = 0;
   }
   void onDisconnect(BLEServer *) override {
+    ++connectionNumber;
+    requestRun = false;
     bleConnected = false;
     // Restart after GAP disconnect settles; keep callback non-blocking.
     bleDisconnectedAtMs = millis();
@@ -275,10 +281,10 @@ class RxEvents : public BLECharacteristicCallbacks {
       // Never toggle the Windows input layout, even for legacy browser clients.
       requestEnglishRequired = true;
     }
-    else if (s == "RUN|EN|FULL") { requestRunFull = true; requestRun = true; }
+    else if (s == "RUN|EN|FULL") { requestedConnection = connectionNumber; requestRunFull = true; requestRun = true; }
     else if (s == "RUN" || s == "RUN|EN" || s == "RUN|EN|FAST") {
       // Caller confirms Windows ENG. Default to the compact report.
-      requestRunFull = false; requestRun = true;
+      requestedConnection = connectionNumber; requestRunFull = false; requestRun = true;
     }
     else if (s.startsWith("A|")) {
       uint32_t seq = 0;
@@ -597,7 +603,7 @@ void renderDisplay(bool force = false) {
     display.setCursor(2, 12);
     display.print("ADMIN TOOLKIT");
     display.setCursor(2, 22);
-    display.print("  v0.6.0");
+    display.print("  v0.7.0");
     display.setTextColor(ST77XX_WHITE);
     display.setCursor(2, 37);
     display.print("USB: CDC");
@@ -616,7 +622,7 @@ void renderDisplay(bool force = false) {
 }
 
 void setup() {
-  pinMode(cfg::kBtn, INPUT_PULLUP); // Reserved for boot / future user confirmation
+  pinMode(cfg::kBtn, INPUT_PULLUP); // BOOT confirms a Full request after startup
   pinMode(cfg::kTftBl, OUTPUT);
   digitalWrite(cfg::kTftBl, LOW);
   display.initR(INITR_MINI160x80_PLUGIN);
@@ -676,11 +682,30 @@ void loop() {
     diagnosticStage = "SELECT ENG";
     notifyText("N|ENG_REQUIRED");
   }
+  if (requestStop && scanConfirmation.pending) {
+    scanConfirmation.pending = false;
+    diagnosticStage = "READY";
+    notifyText("N|CANCELLED");
+  }
   if (requestRun) {
     requestRun = false;
     bool full = requestRunFull;
     requestRunFull = false;
-    launchCollector(full);
+    if (bleConnected && requestedConnection == connectionNumber && !scanConfirmation.pending && !requestStop) {
+      if (full) {
+        scanConfirmation.begin(millis(), requestedConnection, digitalRead(cfg::kBtn) == LOW);
+        diagnosticStage = "PRESS BOOT";
+        notifyText("P|CONFIRM");
+      } else {
+        launchCollector(full);
+      }
+    }
+  }
+  const auto result = scanConfirmation.poll(millis(), connectionNumber, bleConnected, digitalRead(cfg::kBtn) == LOW);
+  if (result == ScanConfirmation::Approved) launchCollector(true);
+  if (result == ScanConfirmation::Cancelled) {
+    diagnosticStage = "READY";
+    notifyText("N|CANCELLED");
   }
   pollAdvertisingRecovery();
   pollTransfer();
