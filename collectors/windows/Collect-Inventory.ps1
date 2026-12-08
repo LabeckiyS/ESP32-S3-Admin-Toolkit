@@ -214,7 +214,7 @@ function Get-MonitorInventory {
             Name=$name; MonitorManufacturer=(Read-MonitorText $screen.ManufacturerName)
             SerialNumber=(Get-Serial (Read-MonitorText $screen.SerialNumberID))
             Year=$screen.YearOfManufacture; Active=$screen.Active
-            DiagonalInches=if ($w -gt 0 -and $h -gt 0) { [math]::Round([math]::Sqrt($w*$w+$h*$h)/2.54,1) }
+            DiagonalInches=if ($w -gt 0 -and $h -gt 0) { [math]::Round([math]::Sqrt($w*$w+$h*$h)/2.54,1) } else { $null }
             Connection=(Read-Field $port 'VideoOutputTechnology')
             Mode=$displayModes[$key]
         }
@@ -476,8 +476,8 @@ function Get-SmartSample($drive,$disks,$exe) {
             Hours=Read-Field (Read-Field $data 'power_on_time') 'hours'
             Cycles=Read-Field $data 'power_cycle_count'
             Wear=Read-Field $nv 'percentage_used'; Critical=Read-Field $nv 'critical_warning'
-            ReadBytes=if ($null -ne $readUnits) { [decimal]$readUnits * 512000 }
-            WrittenBytes=if ($null -ne $writtenUnits) { [decimal]$writtenUnits * 512000 }}
+            ReadBytes=if ($null -ne $readUnits) { [decimal]$readUnits * 512000 } else { $null }
+            WrittenBytes=if ($null -ne $writtenUnits) { [decimal]$writtenUnits * 512000 } else { $null }}
     } catch { return } finally { $p.Dispose() }
 }
 
@@ -559,13 +559,13 @@ function Get-HardwareDetails {
                     Manufacturer = Read-Field $_ 'Manufacturer'
                     Firmware = Read-Field $_ 'FirmwareVersion'
                     SerialNumber = Get-Serial (Read-Field $_ 'SerialNumber')
-                    Smart = if ($smartExe) { Get-SmartSample $_ $osDisks $smartExe }
+                    Smart = if ($smartExe) { Get-SmartSample $_ $osDisks $smartExe } else { $null }
                     Reliability = if ($Mode -eq 'Full' -and $smartTimer.Elapsed.TotalSeconds -lt 20) {
                         try {
                             Receive-InventoryJob (Get-StorageReliabilityCounter -PhysicalDisk $_ -AsJob -ErrorAction Stop) 3 |
                                 Select-Object Temperature,PowerOnHours,StartStopCycleCount,Wear,ReadErrorsUncorrected,WriteErrorsUncorrected
                         } catch { $null }
-                    }
+                    } else { $null }
                     HealthStatus = [string]$_.HealthStatus
                     Model = [string]$_.FriendlyName
                     SizeBytes = [int64]$_.Size
@@ -654,7 +654,7 @@ function Get-InventoryAdapters([switch]$Physical) {
             if (!$nic.NetConnectionID -or ($Physical -and !$nic.PhysicalAdapter)) { continue }
             [pscustomobject]@{Name=$nic.NetConnectionID; InterfaceDescription=$nic.Name; MacAddress=$nic.MACAddress
                 Status=switch ($nic.NetConnectionStatus) { 2 {'Up'} 7 {'Disconnected'} default {'Unknown'} }
-                LinkSpeed=if ($nic.NetConnectionStatus -eq 2 -and $nic.Speed) { '{0} Mbps' -f ([double]$nic.Speed/1e6) }
+                LinkSpeed=if ($nic.NetConnectionStatus -eq 2 -and $nic.Speed) { '{0} Mbps' -f ([double]$nic.Speed/1e6) } else { $null }
                 HardwareInterface=$nic.PhysicalAdapter; ifIndex=$nic.InterfaceIndex}
         }
     }
