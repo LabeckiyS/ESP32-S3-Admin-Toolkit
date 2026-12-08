@@ -1,7 +1,7 @@
 name: Verify project
 on:
   push:
-    branches: [main]
+    branches: [main, 'diagnostics-*']
   pull_request:
 jobs:
   checks:
@@ -26,7 +26,7 @@ jobs:
       - name: Upload firmware binaries
         uses: actions/upload-artifact@v4
         with:
-          name: admin-toolkit-v0.6.0-lilygo-tdongle-s3
+          name: admin-toolkit-v0.7.0-lilygo-tdongle-s3
           path: firmware/.pio/build/lilygo-tdongle-s3/*.bin
           if-no-files-found: error
 
@@ -46,6 +46,9 @@ jobs:
             $parseErrors | Format-List | Out-String | Write-Host
             exit 1
           }
+      - name: Check oversized UTF-8 reports and native helper on Windows PowerShell
+        shell: powershell
+        run: .\tests\Validate-Inventory.ps1
       - name: Run Fast inventory without USB or report files
         shell: powershell
         run: |

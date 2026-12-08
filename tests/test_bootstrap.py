@@ -33,7 +33,7 @@ class BootstrapTests(unittest.TestCase):
         parts = re.findall(r'^\s*("[A-Za-z0-9+/=]+")', block, flags=re.MULTILINE)
         self.assertGreater(len(parts), 2)
         data = base64.b64decode(''.join(json.loads(part) for part in parts), validate=True)
-        self.assertEqual(data, SOURCE.read_bytes())
+        self.assertEqual(data, SOURCE.read_bytes().removeprefix(b'\xef\xbb\xbf'))
         self.assertIn("[ValidateSet('Fast','Full')]", SOURCE.read_text('utf-8'))
         self.assertIn('Get-HardwareDetails', SOURCE.read_text('utf-8'))
         self.assertNotIn('Get-HardwareInventory', SOURCE.read_text('utf-8'))
@@ -82,7 +82,7 @@ class BootstrapTests(unittest.TestCase):
         for expected in ('Get-LocalUser', 'Get-LocalGroupMember -SID', 'S-1-5-32-544',
                          'S-1-5-32-545', 'PasswordRequired', 'PasswordLastSet',
                          'MacAddress', 'Get-PnpDevice -PresentOnly', 'Get-HotFix',
-                         'Get-BitLockerVolume', 'Get-Tpm', 'Confirm-SecureBootUEFI'):
+                         'Win32_EncryptableVolume', 'Get-Tpm', 'Confirm-SecureBootUEFI'):
             self.assertIn(expected, source)
         self.assertNotIn('WriteAllText($txtPath', source)
         self.assertNotIn('WriteAllBytes($jsonPath', source)

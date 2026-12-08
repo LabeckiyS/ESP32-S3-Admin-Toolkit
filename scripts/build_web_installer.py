@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ENVIRONMENT = "lilygo-tdongle-s3"
-FIRMWARE_VERSION = "0.6.0"
+FIRMWARE_VERSION = "0.7.0"
 FLASH_BYTES = 16 * 1024 * 1024
 
 
@@ -53,6 +53,9 @@ def build_site(output: Path):
     shutil.copytree(ROOT / "web", output)
     firmware_site = output / "firmware"
     firmware_site.mkdir(parents=True, exist_ok=True)
+    for name in ("Collect-Legacy.ps1", "Collect-Inventory.ps1"):
+        source = ROOT / "collectors" / "windows" / name
+        (firmware_site / name).write_text(source.read_text(encoding="utf-8-sig"), encoding="utf-8-sig")
     merged = firmware_site / "admin-toolkit-merged.bin"
 
     # ESP32-S3 bootloader lives at 0x0; other offsets match partitions.csv.

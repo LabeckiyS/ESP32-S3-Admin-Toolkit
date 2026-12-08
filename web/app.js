@@ -97,12 +97,14 @@ function onFrame(event) {
     if (message === 'N|ENG_REQUIRED') {
       $('detail').textContent = 'На ПК выбрана RUS. Переключи язык вручную на ENG и выбери ENG в панели.';
       log($('detail').textContent);
+    } else if (message === 'N|CANCELLED') {
+      $('detail').textContent = 'Запрос расширенной диагностики отменён.'; log($('detail').textContent);
     } else log('Ошибка устройства: ' + message.slice(2));
     if (scanPending) { scanPending = false; scanCompletedThisConnection = false; }
     current = null; ui();
   } else if (message.startsWith('P|')) {
     const phase = message.slice(2);
-    const labels = { LAUNCHING: 'Открывается PowerShell на компьютере', BOOTSTRAP: 'Загружается сборщик через USB CDC', COLLECTOR: 'Windows получает сборщик с ESP32', RECEIVING: 'Windows передаёт диагностические данные', DONE: 'Диагностика завершена; получаем отчёт', READY: 'Ожидание' };
+    const labels = { CONFIRM: 'Для расширенного сбора нажми боковую кнопку BOOT на подключённой ESP32 в течение 30 секунд.', LAUNCHING: 'Открывается PowerShell на компьютере', BOOTSTRAP: 'Загружается сборщик через USB CDC', COLLECTOR: 'Windows получает сборщик с ESP32', RECEIVING: 'Windows передаёт диагностические данные', DONE: 'Диагностика завершена; получаем отчёт', READY: 'Ожидание' };
     $('detail').textContent = labels[phase] || ('Состояние: ' + phase);
     log($('detail').textContent);
     if (phase === 'DONE') {

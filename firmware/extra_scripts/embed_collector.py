@@ -8,7 +8,8 @@ Import("env")
 base = Path(env.subst("$PROJECT_DIR")).resolve()
 collector = base.parent / "collectors" / "windows" / "Collect-Inventory.ps1"
 result = base / "include" / "generated_collector.h"
-source = collector.read_bytes()
+# The launcher prepends a BOM for WinPS 5.1. The downloadable source already has one.
+source = collector.read_bytes().removeprefix(b'\xef\xbb\xbf')
 sha = hashlib.sha256(source).hexdigest().upper()
 b64 = base64.b64encode(source).decode("ascii")
 
