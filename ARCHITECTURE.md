@@ -32,4 +32,8 @@ v0.2: адаптивный BLE размер кадра и пакетное ACK; 
 
 ## v0.3 Unified input & inventory
 
-On page load the keyboard tab is displayed first. Both tabs share one BLE GATT connection (Nordic-style UART service). Keyboard UTF-8 data packets are prefixed with `0x10` and limited to 19 payload bytes; the firmware processes them in a FreeRTOS queue and responds with `Q|OK` *after* typing, so the browser can throttle data and avoid overflow. USB HID mouse packets start with `0x02`; shortcut commands use ASCII `K|NAME`. The existing diagnostics protocol is unchanged. No Wi-Fi, BLE PIN or bonding. Composite HID keyboard + mouse + CDC enumeration must be hardware-tested on Windows; CI builds only verify compilation.
+On page load the keyboard tab is displayed first. Both tabs share one BLE GATT connection (Nordic-style UART service). Keyboard UTF-8 data packets are prefixed with `0x10` and limited to 19 payload bytes; the firmware processes them in a FreeRTOS queue and responds with `Q|OK` *after* typing, so the browser can throttle data and avoid overflow. USB HID mouse packets start with `0x02`; shortcut commands use ASCII `K|NAME`. The existing diagnostics protocol is unchanged. Firmware 0.8 uses an authenticated BLE bond and an owner identity stored in NVS. Composite HID keyboard + mouse + CDC enumeration must be hardware-tested on Windows; CI builds only verify compilation.
+
+## Управление с телефона в 0.8.0
+
+Одна связь BLE с сохранённой парой, код на TFT только при первом сопряжении. Оба режима и USB HID доступны по защищённому RX. Уведомления отправляются конкретному авторизованному соединению. После разрыва очередь ввода сбрасывается. Смена владельца выполняется через USB CDC.

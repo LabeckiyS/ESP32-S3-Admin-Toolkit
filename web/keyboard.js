@@ -25,6 +25,7 @@ function timeoutAck(ms) {
 let sendingText = false;
 async function sendKeyboardText() {
   if (sendingText || !rx) return;
+  const original = rx;
   sendingText = true;
   document.getElementById('send-text').disabled = true;
   try {
@@ -32,6 +33,7 @@ async function sendKeyboardText() {
     if (document.getElementById('send-enter').checked) text += '\n';
     const bytes = new TextEncoder().encode(text);
     for (let offset = 0; offset < bytes.length; offset += 19) {
+      if (rx !== original) throw new Error('Связь прервалась');
       // Register ack listener before sending to avoid a fast notify race.
       const ack = timeoutAck(15000);
       await queueBytes(new Uint8Array([0x10, ...bytes.slice(offset, offset + 19)]));
@@ -47,10 +49,20 @@ async function sendKeyboardText() {
   }
 }
 document.getElementById('send-text').addEventListener('click', sendKeyboardText);
+const draftField = document.getElementById('keyboard-text');
+try { draftField.value = globalThis.sessionStorage?.getItem('toolkit-draft') ?? draftField.value; } catch {}
+function rememberDraft() {
+  try {
+    if (draftField.value) globalThis.sessionStorage?.setItem('toolkit-draft', draftField.value);
+    else globalThis.sessionStorage?.removeItem('toolkit-draft');
+  } catch {}
+}
+draftField.addEventListener('input', rememberDraft);
 // Clear only the phone's draft, without sending any HID key or BLE packet.
 document.getElementById('clear-text').addEventListener('click', () => {
   const field = document.getElementById('keyboard-text');
   field.value = '';
+  rememberDraft();
   field.focus?.();
 });
 for (const el of document.querySelectorAll('.key-action')) {
@@ -104,6 +116,10 @@ const pad = document.getElementById('trackpad');
 // are the only way to send right/middle clicks. A short tap sends left click.
 const MAX_TAP_MS = 350;
 let down = false, lastX = 0, lastY = 0, accX = 0, accY = 0, moved = false, downAt = 0;
+function clearMouseMovement() {
+  down = false;
+  accX = accY = mousePendingX = mousePendingY = 0;
+}
 pad.addEventListener('pointerdown', e => {
   if (!rx || down || (e.pointerType === 'mouse' && e.button !== 0)) return;
   down = true; moved = false; downAt = Date.now();

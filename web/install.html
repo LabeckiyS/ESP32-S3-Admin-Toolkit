@@ -44,9 +44,12 @@ esp-web-install-button { --esp-tools-button-color:#2975d8; --esp-tools-button-te
 <p class="hint">Если получаешь «Failed to initialize»: нажми Back, закрой PlatformIO, Arduino IDE, последовательные терминалы и Chrome-вкладки, которые открыли тот же COM-порт. Отключи T-Dongle-S3, заново удерживай BOOT при подключении, дождись серого экрана, отпусти BOOT и повтори установку, выбрав USB JTAG/serial debug unit. Если такого порта нет, проверь Windows → Диспетчер устройств → Порты; не выбирай наугад другой COM-порт.</p>
 <p class="hint">Файлы прошивки публикуются автоматически только после успешной сборки GitHub Actions; если manifest или .bin недоступны, установка не выполнится.</p>
 </section>
+<section class="card install-card"><h2>Сменить привязанный телефон</h2>
+<p>Подключи работающую плату 0.8.0 по USB в обычном режиме. После сброса выбери ESP32 в панели нового телефона. Для повторной привязки прежнего телефона сначала удали пару в настройках Bluetooth Android.</p>
+<button type="button" id="reset-phone">Сменить телефон</button><p id="reset-status" role="status"></p></section>
 <section class="card install-card"><h2>Ручная диагностика Windows</h2>
 <p>Windows 7 со штатным PowerShell 2.0: <a href="./firmware/Collect-Legacy.ps1" download>скачать текстовый сборщик</a>. Открой Windows PowerShell в папке скрипта и выполни <code>.\Collect-Legacy.ps1</code>. Отчёт появится в консоли.</p>
 <p>Windows PowerShell 5.1: <a href="./firmware/Collect-Inventory.ps1" download>скачать сборщик 0.7.0</a>. Для ручного сбора с копированием JSON выполни <code>.\Collect-Inventory.ps1 -Mode Full -NoTransfer -PassThru</code>.</p></section>
 <section class="card install-card"><h2>Вернуть прежнюю клавиатуру</h2>
 <p class="hint">Если требуется откат, используй <a href="https://labeckiys.github.io/Wireless_keyboard_for_phone-ESP32-T-Dongle-S3/web/index.html" target="_blank" rel="noopener noreferrer">проверенный веб-установщик клавиатуры v11.1</a>. Новая объединённая прошивка пока не проверена на физической плате.</p></section>
-</main><script src="./usb-check.js" defer></script></body></html>
+</main><script src="./phone-reset.js" defer></script><script src="./usb-check.js" defer></script></body></html>

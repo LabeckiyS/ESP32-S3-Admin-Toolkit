@@ -221,3 +221,27 @@ test('Fresh and stored reports still display and remain copyable without any reg
   assert.match(r.elements.get('report-text').value,/Pentium/);
   assert.match(r.elements.get('report-origin').textContent,/Последний сохранённый отчёт/);
 });
+
+test('queued writes from a disconnected phone session are discarded', async () => {
+  const r = makeRuntime();
+  const stale = r.get("queueCommand('RUN|EN|FULL')");
+  r.get('clearLink()');
+  await assert.rejects(stale, /прервано/);
+  assert.deepEqual(r.env.writes, []);
+});
+
+test('returning to a known ESP reconnects without chooser or replay', async () => {
+  const r = makeRuntime();
+  r.env.navigator.bluetooth = {requestDevice: () => { throw Error('unexpected chooser'); }};
+  r.get(`rx = null;
+    device = {name:'Test', id:'saved', gatt:{connected:true, connect:async () => ({
+      connected:true, getPrimaryService:async () => ({getCharacteristic:async id =>
+        id===RX ? {writeValueWithResponse: v=>writes.push(v)} : {
+          properties:{read:true}, readValue:async()=>new TextEncoder().encode('LINK|0.8'),
+          startNotifications:async()=>{}, addEventListener(){}, removeEventListener(){}}
+      })})}};
+    resumeWanted = true;`);
+  await r.get('connect(false)');
+  assert.equal(r.get('!!rx'), true);
+  assert.deepEqual(r.env.writes, []);
+});
