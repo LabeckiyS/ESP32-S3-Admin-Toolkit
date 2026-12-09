@@ -12,6 +12,19 @@ const decoder = new TextDecoder('utf-8', { fatal: true });
 const encoder = new TextEncoder();
 function log(message) { $('log').textContent = `[${new Date().toLocaleTimeString()}] ${message}\n` + $('log').textContent.slice(0, 4200); }
 let connecting = false;
+let generation = 0, reconnectTimer = null, retry = 0, resumeWanted = false;
+function remembered(id) {
+  try {
+    if (id === undefined) return globalThis.sessionStorage?.getItem('toolkit-device');
+    if (id) globalThis.sessionStorage?.setItem('toolkit-device', id);
+    else globalThis.sessionStorage?.removeItem('toolkit-device');
+  } catch { /* storage disabled */ }
+}
+function retryWhenVisible() {
+  if (!resumeWanted || !device || rx || connecting || document.hidden || reconnectTimer !== null) return;
+  const wait = Math.min(15000, 500 * 2 ** Math.min(retry++, 5));
+  reconnectTimer = setTimeout(() => { reconnectTimer = null; if (!document.hidden) connect(false); }, wait);
+}
 function status(message, connected) {
   $('status').textContent = message;
   $('dot').classList.toggle('online', !!connected);
@@ -32,9 +45,13 @@ function queueBytes(payload, withoutResponse = false) {
   // Shared GATT serialization for commands, diagnostics ACKs, and mouse packets.
   // Mouse supports WRITE_NR to avoid a BLE round-trip per cursor movement.
   const characteristic = rx;
-  const result = writeQueue.then(() => withoutResponse && typeof characteristic.writeValueWithoutResponse === 'function'
+  const ticket = generation;
+  const result = writeQueue.then(() => {
+    if (ticket !== generation || rx !== characteristic) throw new Error('Соединение прервано');
+    return withoutResponse && typeof characteristic.writeValueWithoutResponse === 'function'
     ? characteristic.writeValueWithoutResponse(payload)
-    : characteristic.writeValueWithResponse(payload));
+    : characteristic.writeValueWithResponse(payload);
+  });
   writeQueue = result.catch(() => {});
   return result;
 }
@@ -147,46 +164,106 @@ function showReport(data) {
   $('copy-status').textContent = '';
   $('summary').hidden = false;
 }
-function disconnect() {
-  if (tx?.removeEventListener) tx.removeEventListener('characteristicvaluechanged', onFrame);
-  if (device?.removeEventListener) device.removeEventListener('gattserverdisconnected', disconnect);
-  if (device?.gatt?.connected) device.gatt.disconnect();
-  device = null;
-  rx = null; tx = null; current = null;
-  scanPending = false;
-  scanCompletedThisConnection = false;
-  if (!$('summary').hidden) $('report-origin').textContent = 'Отчёт остался в браузере после отключения. При следующем подключении сверяй имя ПК и время сбора.';
-  connecting = false;
+function clearLink() {
+  ++generation;
+  if (tx) tx.removeEventListener('characteristicvaluechanged', onFrame);
+  rx = tx = current = null;
+  writeQueue = Promise.resolve();
+  scanPending = scanCompletedThisConnection = false;
+  if (!$('summary').hidden) $('report-origin').textContent = 'Предыдущий отчёт. Сверь имя ПК и время сбора.';
   if (typeof onKeyboardAck === 'function') onKeyboardAck(false);
-  status('Не подключено', false);
+  if (typeof clearMouseMovement === 'function') clearMouseMovement();
   ui();
-  log('BLE отключён.');
 }
-async function connect() {
+function lostLink(event) {
+  if (event.target !== device) return;
+  clearLink();
+  status('Связь прервалась. Жду ESP32…', false);
+  retryWhenVisible();
+}
+function disconnect() {
+  resumeWanted = false;
+  remembered(null);
+  if (reconnectTimer !== null) clearTimeout(reconnectTimer);
+  reconnectTimer = null;
+  device?.removeEventListener('gattserverdisconnected', lostLink);
+  if (device?.gatt.connected) device.gatt.disconnect();
+  device = null;
+  clearLink();
+  status('Не подключено', false);
+}
+function watchDevice(selected) {
+  device?.removeEventListener('gattserverdisconnected', lostLink);
+  device = selected;
+  device.addEventListener('gattserverdisconnected', lostLink);
+}
+async function connect(manual = true) {
   if (connecting || rx) return;
-  if (!navigator.bluetooth) { log('Требуется Android Chrome / Chrome или Edge с Web Bluetooth по HTTPS.'); return; }
+  if (!navigator.bluetooth) { log('Требуется Chrome с Web Bluetooth по HTTPS.'); return; }
   connecting = true;
+  const ticket = ++generation;
   ui();
-  $('connect').textContent = 'Подключение…';
+  status('Подключение…', false);
   try {
-    device = await navigator.bluetooth.requestDevice({ filters: [{ services: [SERVICE] }] });
-    device.addEventListener('gattserverdisconnected', disconnect);
-    const gatt = await device.gatt.connect();
+    if (!device) {
+      if (!manual) return;
+      const selected = await navigator.bluetooth.requestDevice({ filters: [{ services: [SERVICE] }] });
+      if (ticket !== generation) return;
+      watchDevice(selected);
+    }
+    const selected = device;
+    const gatt = await selected.gatt.connect();
     const service = await gatt.getPrimaryService(SERVICE);
-    tx = await service.getCharacteristic(TX);
-    rx = await service.getCharacteristic(RX);
-    await tx.startNotifications();
-    tx.addEventListener('characteristicvaluechanged', onFrame);
+    const sender = await service.getCharacteristic(RX);
+    const receiver = await service.getCharacteristic(TX);
+    if (receiver.properties.read) {
+      status('Первое сопряжение? Введи код с экрана ESP32 в окне Android.', false);
+      // Android can finish link encryption before the peripheral has persisted its bond.
+      let proof;
+      for (let attempt = 0; attempt < 8 && ticket === generation; attempt++) {
+        proof = decoder.decode(await receiver.readValue());
+        if (proof !== 'LOCKED') break;
+        await new Promise(resolve => setTimeout(resolve, 200));
+      }
+      if (proof !== 'LINK|0.8') throw new Error('Телефон не привязан');
+    }
+    await receiver.startNotifications();
+    if (ticket !== generation || selected !== device || !gatt.connected) return;
+    receiver.addEventListener('characteristicvaluechanged', onFrame);
+    tx = receiver; rx = sender;
+    remembered(selected.id);
+    resumeWanted = true;
+    retry = 0;
     status('Подключено к ' + (device.name || 'ESP32-S3'), true);
-    log('BLE подключён. Для диагностики вручную выбери ENG на ПК и в панели.');
   } catch (err) {
-    disconnect();
-    log('Ошибка подключения: ' + err.message);
+    if (ticket === generation) {
+      if (device?.gatt.connected) device.gatt.disconnect();
+      if (!resumeWanted) disconnect();
+      status('Ошибка подключения: ' + err.message, false);
+    }
   } finally {
     connecting = false;
     ui();
+    retryWhenVisible();
   }
 }
+async function resumeKnownDevice() {
+  const id = remembered();
+  if (!id || rx || connecting || document.hidden) return;
+  if (!device && navigator.bluetooth?.getDevices) {
+    const ticket = generation;
+    try {
+      const known = (await navigator.bluetooth.getDevices()).find(d => d.id === id);
+      if (ticket !== generation || !known || device || id !== remembered()) return;
+      watchDevice(known);
+      resumeWanted = true;
+    } catch { return; }
+  }
+  retryWhenVisible();
+}
+document.addEventListener?.('visibilitychange', resumeKnownDevice);
+globalThis.addEventListener?.('pageshow', resumeKnownDevice);
+resumeKnownDevice();
 // Default tab is always the keyboard, independent of the previous visit.
 function selectTab(name) {
   const keyboard = name === 'keyboard';

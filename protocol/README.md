@@ -6,7 +6,8 @@ ASCII LF (`\n`), 115200 бод (виртуальный CDC игнорирует 
 
 ```
 PC             ESP32
-PING       →   PONG|0.2.0
+PAIR|RESET →   OK|PAIR_RESET (USB CDC only, followed by reboot)
+PING       →   PONG|0.8.0
 BEGIN|len|crc32hex  → READY
 DATA|0|HEX...       → ACK|0
 DATA|1|HEX...       → ACK|1
@@ -42,3 +43,5 @@ The browser automatically sends `GET` after `P|DONE`; it still allows a manual `
 Browser sends an acknowledgment `A|seq` for each new valid `D` frame. If acknowledgment is lost, it repeats the previous ACK when it sees duplicate data. ESP32 resends after 900 ms (up to 8 retries). On disconnect/STOP transfer is aborted, latest report stays in flash. `GET` restarts transfer from byte zero. The default ATT MTU of 23 is sufficient for the maximum 19-byte data notification.
 
 Transfer is intentionally conservative; throughput optimizations are planned for v0.2.
+
+В 0.8.0 чтение TX возвращает LINK|0.8 через защищённый GATT. Данные и статусы передаются уведомлениями только привязанному телефону.

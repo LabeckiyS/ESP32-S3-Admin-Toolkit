@@ -1,6 +1,6 @@
 /*
- * ESP32-S3 Admin Toolkit, firmware 0.7.0
- * Original implementation. No Wi-Fi, pairing, PIN, background script execution,
+ * ESP32-S3 Admin Toolkit, firmware 0.8.0
+ * Original implementation. Bonded phone controls BLE input. No background script execution
  * or unattended HID keystrokes. BLE RUN explicitly triggers a read-only PowerShell collector on an unlocked workstation.
  *
  * USB: Arduino TinyUSB CDC (Serial) plus active HID keyboard and mouse.
@@ -13,15 +13,15 @@
 #include <USBHIDMouse.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
-#include <BLEDevice.h>
-#include <BLEServer.h>
-#include <BLEUtils.h>
-#include <BLE2902.h>
+#include <NimBLEDevice.h>
+#include <Preferences.h>
+#include "phone_access.h"
+#include <algorithm>
 #include <LittleFS.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_ST7735.h>
 #include "cyber_star_v8_splash.h"
-#include "scan_confirmation.h"
+
 
 namespace cfg {
 constexpr char kName[] = "AdminToolkit-S3";
@@ -37,7 +37,7 @@ constexpr uint32_t kAckTimeout = 1600;
 constexpr uint8_t kBleWindow = 4; // Cumulative ACK once per four 16-byte notifications
 constexpr uint32_t kBleInterval = 35; // Pace BLE notifications in a window
 constexpr uint8_t kMaxRetries = 8;
-constexpr int kBtn = 0;
+
 constexpr int kTftCs = 4, kTftDc = 2, kTftRst = 1;
 constexpr int kTftMosi = 3, kTftSclk = 5, kTftBl = 38;
 }
@@ -49,8 +49,8 @@ struct InputPacket { uint8_t size; uint8_t data[20]; };
 QueueHandle_t hidQueue = nullptr;
 uint8_t utf8Lead = 0;
 bool russianContext = false;
-BLECharacteristic *bleTx = nullptr;
-BLEAdvertising *advertising = nullptr;
+NimBLECharacteristic *bleTx = nullptr;
+NimBLEAdvertising *advertising = nullptr;
 volatile bool bleConnected = false;
 volatile bool needAdvertise = false;
 volatile uint32_t bleDisconnectedAtMs = 0;
@@ -61,7 +61,19 @@ volatile bool requestStart = false;
 volatile bool requestStop = false;
 volatile int32_t ackedSeq = -1;
 volatile bool requestStatus = false;
-ScanConfirmation scanConfirmation;
+Preferences phonePrefs;
+bool prefsReady = false;
+ble_addr_t ownerId{};
+bool hasOwner = false;
+volatile bool linkOpen = false;
+volatile bool resetPending = false;
+volatile uint16_t activeHandle = BLE_HS_CONN_HANDLE_NONE;
+volatile uint32_t displayCode = 0;
+
+bool sameOwner(const NimBLEAddress& addr) {
+  return hasOwner && (ownerId.type & 1) == (addr.getType() & 1) &&
+         memcmp(ownerId.val, addr.getVal(), sizeof(ownerId.val)) == 0;
+}
 volatile uint32_t connectionNumber = 0;
 volatile uint32_t requestedConnection = 0;
 volatile bool requestRun = false;
@@ -132,12 +144,24 @@ void closeUpload(bool removePartial) {
 }
 
 void usbCommand(const String &line) {
-  if (line == "PING") { usbReply("PONG|0.7.0"); return; }
+  if (line == "PING") { usbReply("PONG|0.8.0"); return; }
+  if (line == "PAIR|RESET") {
+    if (!prefsReady || phonePrefs.putBool("reset", true) != 1) {
+      usbReply("ERR|PAIR_STORE"); return;
+    }
+    resetPending = true;
+    bleConnected = false;
+    usbReply("OK|PAIR_RESET");
+    Serial.flush();
+    delay(150);
+    ESP.restart();
+    return;
+  }
   if (line == "SCRIPT") {
     diagnosticStage = "COLLECTOR";
     // Explicitly requested after a BLE RUN; collector payload is build-time pinned.
     for (size_t i = 0; i < sizeof(kCollectorBase64) - 1; i += 128) {
-      size_t n = min(static_cast<size_t>(128), sizeof(kCollectorBase64) - 1 - i);
+      size_t n = std::min(static_cast<size_t>(128), sizeof(kCollectorBase64) - 1 - i);
       Serial.write(reinterpret_cast<const uint8_t *>(kCollectorBase64 + i), n);
       Serial.print("\n");
       delay(1);
@@ -233,13 +257,49 @@ void pollUsb() {
   }
 }
 
-class ServerEvents : public BLEServerCallbacks {
-  void onConnect(BLEServer *) override {
-    bleConnected = true;
+class ServerEvents : public NimBLEServerCallbacks {
+  void onConnect(NimBLEServer *server, NimBLEConnInfo& info) override {
+    linkOpen = true;
+    activeHandle = info.getConnHandle();
     needAdvertise = false;
     bleAdvertiseAttempts = 0;
+    if (!prefsReady || resetPending || (hasOwner && !sameOwner(info.getIdAddress()))) {
+      server->disconnect(info);
+      return;
+    }
+    NimBLEDevice::startSecurity(info.getConnHandle());
   }
-  void onDisconnect(BLEServer *) override {
+  uint32_t onPassKeyDisplay() override {
+    uint32_t code = 100000 + esp_random() % 900000;
+    if (prefsReady && !hasOwner && !resetPending) displayCode = code;
+    return code;
+  }
+  void onConfirmPassKey(NimBLEConnInfo& info, uint32_t) override {
+    NimBLEDevice::injectConfirmPasskey(info, false);
+  }
+  void onAuthenticationComplete(NimBLEConnInfo& info) override {
+    bool enrollment = displayCode != 0;
+    displayCode = 0;
+    const auto id = info.getIdAddress();
+    bool secure = prefsReady && !resetPending && info.getConnHandle() == activeHandle &&
+                  info.isEncrypted() && info.isAuthenticated() && info.isBonded() &&
+                  info.getSecKeySize() == 16 && !id.isNull() && NimBLEDevice::isBonded(id);
+    const auto access = checkPhone(secure, hasOwner, sameOwner(id), enrollment);
+    if (access == PhoneAccess::Enroll) {
+      ownerId = *id.getBase();
+      hasOwner = phonePrefs.putBytes("owner", &ownerId, sizeof(ownerId)) == sizeof(ownerId);
+    }
+    bleConnected = access == PhoneAccess::Resume || (access == PhoneAccess::Enroll && hasOwner);
+    bleTx->setValue(bleConnected ? "LINK|0.8" : "LOCKED");
+    if (!bleConnected) NimBLEDevice::getServer()->disconnect(info);
+  }
+  void onDisconnect(NimBLEServer *, NimBLEConnInfo&, int) override {
+    bleTx->setValue("LOCKED");
+    activeHandle = BLE_HS_CONN_HANDLE_NONE;
+    displayCode = 0;
+    linkOpen = false;
+    requestGet = requestStart = requestStop = requestStatus = requestEnglishRequired = false;
+    ackedSeq = -1;
     ++connectionNumber;
     requestRun = false;
     bleConnected = false;
@@ -251,8 +311,10 @@ class ServerEvents : public BLEServerCallbacks {
     utf8Lead = 0;
   }
 };
-class RxEvents : public BLECharacteristicCallbacks {
-  void onWrite(BLECharacteristic *c) override {
+class RxEvents : public NimBLECharacteristicCallbacks {
+  void onWrite(NimBLECharacteristic *c, NimBLEConnInfo& info) override {
+    if (!bleConnected || resetPending || info.getConnHandle() != activeHandle ||
+        !info.isEncrypted() || !info.isAuthenticated() || !sameOwner(info.getIdAddress())) return;
     std::string bytes = c->getValue();
     if (bytes.empty() || bytes.size() > 32) return;
     const uint8_t first = static_cast<uint8_t>(bytes[0]);
@@ -294,8 +356,8 @@ class RxEvents : public BLECharacteristicCallbacks {
 
 void notifyBytes(const uint8_t *data, size_t len) {
   if (!bleConnected || bleTx == nullptr || len == 0 || len > 20) return;
-  bleTx->setValue(const_cast<uint8_t *>(data), len);
-  bleTx->notify();
+  const uint16_t handle = activeHandle;
+  if (handle != BLE_HS_CONN_HANDLE_NONE) bleTx->notify(data, len, handle);
 }
 void notifyText(const String &s) { notifyBytes(reinterpret_cast<const uint8_t *>(s.c_str()), s.length()); }
 
@@ -495,7 +557,7 @@ void launchCollector(bool full) {
 }
 
 void pollAdvertisingRecovery() {
-  if (bleConnected || !needAdvertise) return;
+  if (linkOpen || resetPending || !needAdvertise) return;
   const uint32_t now = millis();
   const uint8_t attempt = bleAdvertiseAttempts;
   // The first retry is delayed by 500 ms; subsequent retries run every
@@ -531,7 +593,7 @@ void pollTransfer() {
     waitingAck = false;
     while (windowCount < cfg::kBleWindow && sendRemaining) {
       uint8_t *frame = windowFrames[windowCount];
-      size_t len = min(cfg::kBleChunk, sendRemaining);
+      size_t len = std::min(cfg::kBleChunk, sendRemaining);
       frame[0] = 'D';
       frame[1] = static_cast<uint8_t>(nextBleSeq & 0xff);
       frame[2] = static_cast<uint8_t>((nextBleSeq >> 8) & 0xff);
@@ -602,7 +664,7 @@ void renderDisplay(bool force = false) {
     display.setCursor(2, 12);
     display.print("ADMIN TOOLKIT");
     display.setCursor(2, 22);
-    display.print("  v0.7.0");
+    display.print("  v0.8.0");
     display.setTextColor(ST77XX_WHITE);
     display.setCursor(2, 37);
     display.print("USB: CDC");
@@ -613,6 +675,10 @@ void renderDisplay(bool force = false) {
   }
   drawChangedLine(49, String("BLE: ") + (bleConnected ? "linked" : "waiting"),
                   ST77XX_WHITE, cachedBle);
+  static String cachedCode;
+  const uint32_t code = displayCode;
+  drawChangedLine(94, code ? String("PIN ") + String(code) : String(""),
+                  ST77XX_YELLOW, cachedCode);
   drawChangedLine(61, String("JSON: ") + String(reportSize),
                   ST77XX_WHITE, cachedJson);
   drawChangedLine(75, uploading ? "Receiving USB" :
@@ -621,7 +687,6 @@ void renderDisplay(bool force = false) {
 }
 
 void setup() {
-  pinMode(cfg::kBtn, INPUT_PULLUP); // BOOT confirms a Full request after startup
   pinMode(cfg::kTftBl, OUTPUT);
   digitalWrite(cfg::kTftBl, LOW);
   display.initR(INITR_MINI160x80_PLUGIN);
@@ -656,19 +721,31 @@ void setup() {
   Serial.begin(115200);
   usbLine.reserve(280);
 
-  BLEDevice::init(cfg::kName);
-  BLEServer *bleServer = BLEDevice::createServer();
+  NimBLEDevice::init(cfg::kName);
+  prefsReady = phonePrefs.begin("phone-access", false);
+  if (prefsReady && phonePrefs.getBool("reset", false)) {
+    if (!NimBLEDevice::deleteAllBonds() || !phonePrefs.clear()) resetPending = true;
+  }
+  if (prefsReady && phonePrefs.isKey("owner")) {
+    hasOwner = phonePrefs.getBytes("owner", &ownerId, sizeof(ownerId)) == sizeof(ownerId);
+    if (!hasOwner) resetPending = true;
+  }
+  NimBLEDevice::setSecurityAuth(true, true, true);
+  NimBLEDevice::setSecurityIOCap(BLE_HS_IO_DISPLAY_ONLY);
+  NimBLEServer *bleServer = NimBLEDevice::createServer();
+  bleServer->advertiseOnDisconnect(false);
   bleServer->setCallbacks(new ServerEvents());
-  BLEService *service = bleServer->createService(cfg::kService);
-  BLECharacteristic *rx = service->createCharacteristic(
-    cfg::kRx, BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_WRITE_NR);
+  NimBLEService *service = bleServer->createService(cfg::kService);
+  NimBLECharacteristic *rx = service->createCharacteristic(
+    cfg::kRx, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR | NIMBLE_PROPERTY::WRITE_ENC | NIMBLE_PROPERTY::WRITE_AUTHEN);
   rx->setCallbacks(new RxEvents());
-  bleTx = service->createCharacteristic(cfg::kTx, BLECharacteristic::PROPERTY_NOTIFY);
-  bleTx->addDescriptor(new BLE2902());
+  bleTx = service->createCharacteristic(cfg::kTx, NIMBLE_PROPERTY::NOTIFY | NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::READ_ENC | NIMBLE_PROPERTY::READ_AUTHEN);
+  bleTx->setValue("LOCKED");
   service->start();
-  advertising = BLEDevice::getAdvertising();
+  advertising = NimBLEDevice::getAdvertising();
   advertising->addServiceUUID(cfg::kService);
-  advertising->setScanResponse(true);
+  advertising->enableScanResponse(true);
+  advertising->setName(cfg::kName);
   advertising->start();
   renderDisplay(true);
 }
@@ -681,30 +758,12 @@ void loop() {
     diagnosticStage = "SELECT ENG";
     notifyText("N|ENG_REQUIRED");
   }
-  if (requestStop && scanConfirmation.pending) {
-    scanConfirmation.pending = false;
-    diagnosticStage = "READY";
-    notifyText("N|CANCELLED");
-  }
   if (requestRun) {
     requestRun = false;
     bool full = requestRunFull;
     requestRunFull = false;
-    if (bleConnected && requestedConnection == connectionNumber && !scanConfirmation.pending && !requestStop) {
-      if (full) {
-        scanConfirmation.begin(millis(), requestedConnection, digitalRead(cfg::kBtn) == LOW);
-        diagnosticStage = "PRESS BOOT";
-        notifyText("P|CONFIRM");
-      } else {
-        launchCollector(full);
-      }
-    }
-  }
-  const auto result = scanConfirmation.poll(millis(), connectionNumber, bleConnected, digitalRead(cfg::kBtn) == LOW);
-  if (result == ScanConfirmation::Approved) launchCollector(true);
-  if (result == ScanConfirmation::Cancelled) {
-    diagnosticStage = "READY";
-    notifyText("N|CANCELLED");
+    if (bleConnected && requestedConnection == connectionNumber && !requestStop)
+      launchCollector(full);
   }
   pollAdvertisingRecovery();
   pollTransfer();
