@@ -125,7 +125,7 @@ function onFrame(event) {
   }
   let message;
   try { message = decoder.decode(buf); } catch { log('Некорректный служебный BLE-пакет'); return; }
-  if (message.startsWith('SD|')) { showCard(message); return; }
+  if (message.startsWith('SD|')) { showCard(message); if(message.startsWith('SD|1|')&&typeof shelf!=='undefined') shelf.ready(); return; }
   if (message === 'Q|OK' || message === 'Q|FULL') {
     if (typeof onKeyboardAck === 'function') onKeyboardAck(message === 'Q|OK');
     return;
@@ -179,6 +179,7 @@ function finishReport() {
   try {
     report = { object: JSON.parse(decoder.decode(bytes)), bytes };
     showReport(report.object);
+    if(typeof shelf!=='undefined') shelf.received(report.object,scanCompletedThisConnection);
     progress(t.size, t.size);
     $('detail').textContent = `Проверен CRC32 · ${t.size} байт · данные получены`; log('Отчёт получен и проверен.');
   } catch (err) { log('Ошибка JSON: ' + err.message); }
@@ -198,6 +199,7 @@ function showReport(data) {
   $('summary').hidden = false;
 }
 function clearLink() {
+  if(typeof shelf!=='undefined') shelf.disconnect();
   if (cardTimer !== null) clearTimeout(cardTimer);
   cardTimer = null;
   $('card-status').hidden = true;
@@ -261,13 +263,14 @@ async function connect(manual = true) {
         if (proof !== 'LOCKED') break;
         await new Promise(resolve => setTimeout(resolve, 200));
       }
-      if (proof !== 'LINK|0.8' && proof !== 'LINK|0.9') throw new Error('Телефон не привязан');
+      if (proof !== 'LINK|0.8' && proof !== 'LINK|0.9' && proof !== 'LINK|0.10') throw new Error('Телефон не привязан');
     }
     await receiver.startNotifications();
     if (ticket !== generation || selected !== device || !gatt.connected) return;
     receiver.addEventListener('characteristicvaluechanged', onFrame);
     tx = receiver; rx = sender;
-    if (proof === 'LINK|0.9') {
+    if (proof === 'LINK|0.10') shelf.connect(service,selected.id);
+    if (proof === 'LINK|0.9' || proof === 'LINK|0.10') {
       $('card-status').hidden = false;
       showCard('SD|0');
       queryCard();
@@ -307,13 +310,11 @@ globalThis.addEventListener?.('pageshow', resumeKnownDevice);
 resumeKnownDevice();
 // Default tab is always the keyboard, independent of the previous visit.
 function selectTab(name) {
-  const keyboard = name === 'keyboard';
-  $('keyboard-panel').hidden = !keyboard;
-  $('diagnostics-panel').hidden = keyboard;
-  $('tab-keyboard').classList.toggle('selected', keyboard);
-  $('tab-diagnostics').classList.toggle('selected', !keyboard);
-  $('tab-keyboard').setAttribute('aria-selected', String(keyboard));
-  $('tab-diagnostics').setAttribute('aria-selected', String(!keyboard));
+  for(const key of ['keyboard','diagnostics','archive']){
+    $(key+'-panel').hidden = name!==key;
+    $('tab-'+key).classList.toggle('selected',name===key);
+    $('tab-'+key).setAttribute('aria-selected',String(name===key));
+  }
 }
 $('tab-keyboard').addEventListener('click', () => selectTab('keyboard'));
 $('tab-diagnostics').addEventListener('click', () => selectTab('diagnostics'));
@@ -335,6 +336,7 @@ $('run').addEventListener('click', async () => {
   try {
     const mode = $('scan-mode').value === 'full' ? 'FULL' : 'FAST';
     await queueCommand('RUN|EN|' + mode);
+    if(typeof shelf!=='undefined') shelf.reset();
     scanPending = true;
     scanCompletedThisConnection = false;
     if (!$('summary').hidden) $('report-origin').textContent = 'Запущена новая проверка. Отчёт ниже — предыдущий до подтверждения завершения новой диагностики.';

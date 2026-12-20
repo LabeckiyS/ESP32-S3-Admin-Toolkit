@@ -349,6 +349,13 @@ function formatTechnicalReport(data) {
   }
   field('Secure Boot',sec.secureBoot);
   const sw=object(data.installedSoftware);
+  if(sw.products){
+    section('Корпоративное ПО');
+    for(const [key,name] of [['forti','FortiClient'],['kes','Kaspersky Endpoint Security'],['ksc','Агент KSC'],['oneC','1С']]){
+      const matches=sw.products[key];
+      field(name,Array.isArray(matches)?matches.map(p=>[p.DisplayName,p.DisplayVersion].filter(Boolean).join(' ')).join(', ')||'не найдено в реестре':null);
+    }
+  }
   section('Установленные программы (частичный список)');
   if(!unavailable(data.installedSoftware,'Установленное ПО')) {
     field('Всего записей в реестре',sw.total);
@@ -387,7 +394,11 @@ function formatTechnicalReport(data) {
   field('Подтверждённые системные проблемы',badDevices.map(d=>d.name+' (код PnP '+d.problem+')').join(', ') || 'по собранным данным не установлены');
   const disabled=array(sec.firewall).filter(f=>f.Active===true && (f.Enabled===false || f.Enabled===0));
   field('Проблемы информационной безопасности',disabled.length ? 'выключен активный профиль брандмауэра: '+disabled.map(f=>f.Name).join(', ') : 'по собранным данным не установлены');
-  field('Предупреждения',data.rebootRequired===true?'Windows Update ожидает перезагрузку':'нет подтверждённых предупреждений');
+  const alerts=[];
+  if(data.rebootRequired===true)alerts.push('Windows Update ожидает перезагрузку');
+  const events=array(data.systemErrors24h);
+  if(events.length)alerts.push('Ошибки и предупреждения в выборке журнала — '+events.reduce((sum,e)=>sum+(Number(e.Count)||1),0));
+  field('Предупреждения',alerts.join(', ')||'в доступных данных не отмечены');
   field('Требует проверки',array(data.systemErrors24h).length?'события журнала, см. источники и сообщения':'по собранным данным не выявлено');
   const modules=array(data.modules);
   if (modules.length) {

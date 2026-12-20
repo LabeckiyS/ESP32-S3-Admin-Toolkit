@@ -6,7 +6,7 @@
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'none'; img-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Admin Toolkit S3 — клавиатура и диагностика</title>
-<link rel="stylesheet" href="style.css?v=040">
+<link rel="stylesheet" href="style.css?v=0100">
 </head>
 <body>
 <main>
@@ -25,6 +25,7 @@
   <nav class="tabs" aria-label="Режим прибора">
     <button type="button" class="tab selected" id="tab-keyboard" aria-selected="true" aria-controls="keyboard-panel">Клавиатура</button>
     <button type="button" class="tab" id="tab-diagnostics" aria-selected="false" aria-controls="diagnostics-panel">Диагностика</button>
+    <button class="tab" id="tab-archive" aria-selected="false" aria-controls="archive-panel">Архив</button>
   </nav>
 
   <div id="keyboard-panel">
@@ -102,15 +103,52 @@
       <p class="muted small">Отчёт представлен обычным текстом. Можно выделить его вручную или нажать кнопку копирования. Скачивание файлов не используется.</p>
       <textarea id="report-text" readonly rows="22" spellcheck="false" aria-label="Полный технический отчёт для копирования"></textarea>
       <div class="toolbar wrap"><button id="copy-report" class="secondary">Копировать весь отчёт</button></div>
+      <button id="archive-save" hidden>Сохранить в архив</button>
+      <p class="muted small" id="archive-note" role="status"></p>
       <p class="muted small" id="copy-status" role="status"></p>
     </section>
     <section class="card"><h2>Журнал диагностики</h2><pre id="log" aria-live="polite">Ожидается подключение устройства.</pre></section>
     <p class="foot">Диагностика запускается кнопкой «Старт» на разблокированном компьютере. Результаты доступны для копирования из технического отчёта.</p>
   </div>
+  <div id="archive-panel" hidden>
+    <section class="card">
+      <div class="toolbar"><h2>Паспорта на microSD</h2><button class="secondary" id="lock" hidden>Закрыть</button></div>
+      <div id="gate">
+        <p class="muted small">Первый сохранённый паспорт задаст пароль карты. Минимум 10 символов. Сохрани его отдельно, восстановить пароль нельзя. Bluetooth PIN остаётся прежним.</p>
+        <input id="pass" type="password" placeholder="Пароль архива" autocomplete="off" aria-label="Пароль архива">
+        <button id="unlock">Открыть архив</button>
+      </div>
+      <p id="vault-msg" role="status">Нужна подключённая плата 0.10.0 с картой microSD.</p>
+      <div id="shelf" hidden>
+        <button id="pending-save" hidden>Сохранить текущий отчёт</button>
+        <label><input type="checkbox" id="auto-save" checked> Сохранять новые проверки автоматически</label>
+        <p class="muted small">Архив остаётся открытым для этой платы до закрытия вкладки или кнопки «Закрыть». Перед отключением дождись сообщения о сохранении.</p>
+        <details><summary>Минимальная версия Kaspersky Endpoint Security</summary>
+          <label>Корпоративный минимум на этом телефоне<input id="kes-min" inputmode="decimal" placeholder="Например, 12.8.0"></label>
+          <p class="muted small">Сравниваем с заданной версией. Актуальность баз определяется отдельно по данным Windows.</p>
+        </details>
+        <input id="find-pc" type="search" placeholder="Имя ПК, номер, кабинет, сотрудник" aria-label="Поиск по архиву">
+        <select id="filter-pc" aria-label="Фильтр"><option value="">Все компьютеры</option><option value="forti">FortiClient не найден</option><option value="kes">KES не найден</option><option value="version">KES ниже минимума</option><option value="bases">Базы Kaspersky устарели</option><option value="admin">Администратор</option><option value="fw">Брандмауэр отключён хотя бы в одном профиле</option><option value="unknown">Нужно уточнить</option></select>
+        <p id="pc-count" class="muted small"></p>
+        <div id="pc-list"></div>
+      </div>
+    </section>
+    <section class="card" id="pc-view" hidden>
+      <h2 id="pc-title"></h2>
+      <div class="toolbar wrap"><button id="copy-inv">Копировать для инвентаризации</button><button id="copy-full" class="secondary">Копировать паспорт</button></div>
+      <textarea id="pc-info" readonly rows="14" aria-label="Карточка компьютера"></textarea>
+      <details><summary>Изменить карточку</summary><div id="manual"></div><button id="edit">Сохранить карточку</button></details>
+      <details><summary>История изменений</summary><pre id="changes"></pre></details>
+      <details><summary>Технический паспорт</summary><textarea id="full-text" readonly rows="18" aria-label="Сохранённый паспорт"></textarea></details>
+      <button id="remove-pc" class="secondary">Удалить паспорт</button>
+    </section>
+  </div>
   <p class="foot">Панель загружается с GitHub Pages, но текст клавиатуры и отчёты по сети GitHub не отправляются: обмен с прибором идёт напрямую через Web Bluetooth.</p>
 </main>
-<script src="report.js?v=070" defer></script>
-<script src="app.js?v=090" defer></script>
+<script src="report.js?v=071" defer></script>
+<script src="archive.js?v=0100" defer></script>
+<script src="app.js?v=0100" defer></script>
+<script src="shelf.js?v=0100" defer></script>
 <script src="keyboard.js?v=080" defer></script>
 </body>
 </html>

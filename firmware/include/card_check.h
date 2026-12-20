@@ -55,7 +55,7 @@ State probe() {
 }
 void worker(void *) {
   State result = probe();
-  SD_MMC.end();
+  if (result != Ready) SD_MMC.end();
   state.store(result);
   vTaskDelete(nullptr);
 }

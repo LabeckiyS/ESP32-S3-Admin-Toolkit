@@ -27,3 +27,12 @@ textarea{width:100%;max-width:100%;resize:vertical;background:#0a111d;color:#e7e
 /* Send and clear actions stay side-by-side; both wrap safely on small phones. */
 .text-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;max-width:100%}
 @media(max-width:420px){.text-actions{width:100%}.text-actions button{flex:1 1 auto}}
+.tabs{grid-template-columns:1fr 1.12fr .75fr}
+.tab{padding:11px 1px;font-size:clamp(.74rem,3.35vw,.94rem)}
+#archive-panel input:not([type=checkbox]),#filter-pc{display:block;width:100%;margin:8px 0 14px;padding:12px;background:#0a111d;border:1px solid #334867;border-radius:9px;color:inherit;font:inherit}
+#pc-list button{display:block;width:100%;text-align:left;margin:6px 0;white-space:pre-line;overflow-wrap:anywhere;line-height:1.55}
+#archive-panel details{padding:15px 0;border-bottom:1px solid #29364c}
+#archive-panel summary{cursor:pointer;color:#9ad5ff;margin-bottom:8px}
+#vault-msg,#archive-note{color:#8fdbda;overflow-wrap:anywhere}
+#remove-pc{margin-top:20px;color:#ffb5ad}
+#pc-view{scroll-margin:12px}

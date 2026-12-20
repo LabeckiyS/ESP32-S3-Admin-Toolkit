@@ -624,7 +624,7 @@ function Get-QuickInventory {
     }
     $firewall=Capture 'firewall' { @(Get-FirewallInventory | ForEach-Object { [ordered]@{ Name=$_.Name; Enabled=$_.Enabled } }) }
     return [ordered]@{
-        schemaVersion=2;collectorVersion='0.7.0';mode='fast'
+        schemaVersion=2;collectorVersion='0.7.1';mode='fast'
         collectedAt=(Get-Date).ToUniversalTime().ToString('o')
         system=[ordered]@{
             computerName=$env:COMPUTERNAME
@@ -810,7 +810,20 @@ function Get-Inventory {
             Select-Object DisplayName, DisplayVersion, Publisher, InstallDate |
             Where-Object { -not [string]::IsNullOrWhiteSpace($_.DisplayName) } |
             Sort-Object DisplayName, DisplayVersion -Unique)
+        # Index only corporate products from the same read-only inventory before the display cap.
+        $products = [ordered]@{}
+        $patterns = [ordered]@{
+            forti='^FortiClient(?!.*(Updater|Agent Only))'
+            kes='^(Kaspersky Endpoint Security|Антивирус Касперского для рабочих станций)'
+            ksc='(Kaspersky Security Center.*Network Agent|Агент администрирования Kaspersky)'
+            oneC='^1[СC][ :]*(Предприятие|Enterprise)'
+        }
+        foreach ($k in $patterns.Keys) {
+            $products[$k] = @($all | Where-Object { $_.DisplayName -match $patterns[$k] } |
+                Select-Object -First 8 DisplayName, DisplayVersion)
+        }
         [ordered]@{
+            products=$products
             total=$all.Count
             truncated=($all.Count -gt 25)
             items=@($all | Select-Object -First 25 |
@@ -875,7 +888,7 @@ function Get-Inventory {
 
     return [ordered]@{
         schemaVersion = 2
-        collectorVersion = '0.7.0'
+        collectorVersion = '0.7.1'
         mode = 'full'
         collectedAt = (Get-Date).ToUniversalTime().ToString('o')
         memoryArrays = $memoryArrays
