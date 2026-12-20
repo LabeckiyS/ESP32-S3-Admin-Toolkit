@@ -349,6 +349,13 @@ function formatTechnicalReport(data) {
   }
   field('Secure Boot',sec.secureBoot);
   const sw=object(data.installedSoftware);
+  if(sw.products){
+    section('Корпоративное ПО');
+    for(const [key,name] of [['forti','FortiClient'],['kes','Kaspersky Endpoint Security'],['ksc','Агент KSC'],['oneC','1С']]){
+      const matches=sw.products[key];
+      field(name,Array.isArray(matches)?matches.map(p=>[p.DisplayName,p.DisplayVersion].filter(Boolean).join(' ')).join(', ')||'не найдено в реестре':null);
+    }
+  }
   section('Установленные программы (частичный список)');
   if(!unavailable(data.installedSoftware,'Установленное ПО')) {
     field('Всего записей в реестре',sw.total);

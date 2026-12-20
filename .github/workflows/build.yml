@@ -17,6 +17,10 @@ jobs:
         run: node --test tests/*.test.cjs
       - name: Static JavaScript syntax
         run: node --check web/app.js && node --check web/keyboard.js
+      - name: Test archive UI in Chrome with simulated BLE
+        run: |
+          python -m pip install playwright
+          python tests/archive_mobile.py
       - name: Install PlatformIO
         run: pip install platformio
       - name: Build firmware
