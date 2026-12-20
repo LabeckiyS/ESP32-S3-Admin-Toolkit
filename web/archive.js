@@ -63,7 +63,8 @@ const Archive = (() => {
     }
     async load(pass){
       const bits=await this.call('L',0,0);
-      if(bits.length!==32)fail('Не удалось получить список');
+      if(bits.length!==32&&bits.length!==34)fail('Не удалось получить список');
+      this.chunk=bits.length===34?Math.min(440,Math.max(13,bits[32]+256*bits[33]-10)):160;
       const list=new Map();
       for(let id=1;id<=255;id++){
         if(!(bits[id>>3]&(1<<(id%8))))continue;
@@ -95,7 +96,7 @@ const Archive = (() => {
       const bytes=join(h,await seal(this.key,'v1/'+id+'/'+row.reportAt,data));
       if(info.length>65535 || bytes.length>98304)fail('Превышен лимит 96 КиБ. Паспорт не заменён');
       await this.call(old?'U':'B',id,bytes.length);
-      for(let pos=0;pos<bytes.length;pos+=440)await this.call('W',id,pos,bytes.slice(pos,pos+440));
+      for(let pos=0;pos<bytes.length;pos+=this.chunk)await this.call('W',id,pos,bytes.slice(pos,pos+this.chunk));
       if(!same(bytes,await this.read(id,false,'V')))fail('Сверка записи не прошла');
       await this.call('C',id,this.crc(bytes));
       this.records.set(id,{row,h});
@@ -143,7 +144,7 @@ const Archive = (() => {
       'Видео':names(d.gpu,x=>x.Name),'Мониторы':names(d.monitors,x=>x.Name),
       'Сеть':names(arr(d.network?.adapters).filter(x=>x.HardwareInterface===true),x=>x.InterfaceDescription),
       'Принтеры':names(d.printers,x=>x.Name),'FortiClient':product('forti'),'Kaspersky Endpoint Security':product('kes'),
-      'Агент KSC':product('ksc'),'1С':product('oneC'),
+      'Версия KES':sw?.kes?.length===1?sw.kes[0].DisplayVersion:null,'Агент KSC':product('ksc'),'1С':product('oneC'),
       'Антивирусы в WSC':names(sec.antivirusProducts,x=>x.displayName),
       'Kaspersky по WSC':['включён','выключен','приостановлен','истёк срок'][kas?.wscState],
       'Базы Kaspersky':['устарели','актуальны'][kas?.signature],
@@ -171,6 +172,7 @@ const Archive = (() => {
     if(changes.length)history.unshift({at,changes});
     const keep=old?.full && d.mode==='fast';
     const dates={...old?.dates};
+    if(fresh['Kaspersky Endpoint Security']&&!fresh['Версия KES'])delete values['Версия KES'];
     for(const k in fresh)dates[k]=at;
     // Do not attribute a previous user's privileges to a new session.
     if(fresh['Пользователь']!==previous['Пользователь'] && fresh['Пользователь']){
@@ -181,6 +183,16 @@ const Archive = (() => {
       status:!old?'Новый ПК':changes.length?'Изменений · '+changes.length:'Без изменений в проверенных полях',
       full:keep||d.mode==='full',reportAt:keep?old.reportAt:at};
   }
-  return {Store,match,update,fields};
+  function versionCheck(actual,minimum){
+    if(!/^\d+(?:\.\d+){1,3}$/.test(minimum))return '';
+    if(!/^\d+(?:\.\d+){1,3}$/.test(actual))return 'не определено';
+    const a=actual.split('.').map(Number),b=minimum.split('.').map(Number);
+    for(let i=0;i<4;i++){
+      const delta=(a[i]||0)-(b[i]||0);
+      if(delta)return delta<0?'ниже минимума':'соответствует';
+    }
+    return 'соответствует';
+  }
+  return {Store,match,update,fields,versionCheck};
 })();
 if(typeof module!=='undefined')module.exports=Archive;

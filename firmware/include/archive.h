@@ -6,7 +6,7 @@ namespace vault {
 constexpr size_t limit = 98304;
 constexpr char folder[] = "/ATK10";
 NimBLECharacteristic *channel = nullptr;
-struct Packet { uint32_t epoch; uint16_t size; uint8_t bytes[512]; };
+struct Packet { uint32_t epoch; uint16_t size, mtu; uint8_t bytes[512]; };
 QueueHandle_t inbox = nullptr;
 uint8_t pending = 0;
 uint32_t expected = 0, offset = 0, epoch = 0;
@@ -28,6 +28,7 @@ class Mailbox : public NimBLECharacteristicCallbacks {
     Packet p{};
     p.epoch=connectionNumber;
     p.size=v.size();
+    p.mtu=i.getMTU();
     memcpy(p.bytes,v.data(),p.size);
     xQueueSend(inbox,&p,0);
   }
@@ -71,7 +72,8 @@ int process(const Packet& p,uint8_t *out) {
           (name==path(n,"ATK").substring(7) || name==path(n,"BAK").substring(7)))
         out[n/8]|=1U<<(n%8);
     }
-    return 32;
+    memcpy(out+32,&p.mtu,2);
+    return 34;
   }
   if (!id) return -2;
   const String live=path(id,"ATK"), tmp=path(id,"TMP"), old=path(id,"BAK");
@@ -82,7 +84,7 @@ int process(const Packet& p,uint8_t *out) {
     if (!f || f.size()>limit || arg>=f.size() || !f.seek(arg)) return -2;
     uint32_t size=f.size();
     memcpy(out,&size,4);
-    size_t take=std::min(size_t(480),size_t(size-arg));
+    size_t take=std::min(std::min(size_t(480),size_t(std::max(23,int(p.mtu))-8)),size_t(size-arg));
     return f.read(out+4,take)==take ? int(4+take) : -2;
   }
   if (op=='B' || op=='U' || op=='X') {

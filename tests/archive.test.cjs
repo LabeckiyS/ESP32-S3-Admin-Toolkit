@@ -58,3 +58,10 @@ test('encrypted round trip, wrong password, interrupted update, reconnect, remov
   live[live.length-1]^=1;await assert.rejects(b.body(1));
   await b.remove(1);assert.equal(live,null);
 });
+test('KES comparison uses numeric components and excludes unknown versions',()=>{
+  const {versionCheck}=require('../web/archive.js');
+  assert.equal(versionCheck('12.10.1','12.9'),'соответствует');
+  assert.equal(versionCheck('12.8','12.8.0.1'),'ниже минимума');
+  assert.equal(versionCheck(undefined,'12.8'),'не определено');
+  assert.equal(versionCheck('12.8',''),'');
+});

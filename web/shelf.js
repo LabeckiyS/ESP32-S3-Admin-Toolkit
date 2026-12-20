@@ -10,6 +10,13 @@ const shelf=(()=>{
     label.textContent=name;input.id='meta'+i;input.maxLength=i===7?400:90;
     label.append(input);$('manual').append(label);
   });
+  try{$('kes-min').value=localStorage.getItem('atk.kes')||'';}catch{}
+  $('kes-min').onchange=()=>{
+    const min=$('kes-min').value.trim();
+    if(min&&!Archive.versionCheck('1.0',min)){msg('Укажи от двух до четырёх чисел через точку');return;}
+    try{localStorage.setItem('atk.kes',min);}catch{}
+    list();if(selected)view(selected.r,selected.d);
+  };
   const rows=()=>Array.from(store.records.values(),v=>v.row).sort((a,b)=>Date.parse(b.last)-Date.parse(a.last));
   function exchange(channel,ticket){
     return async(op,id,arg,data=new Uint8Array())=>{
@@ -65,7 +72,7 @@ const shelf=(()=>{
     for(const r of all){
       if(![r.name,r.id,...Object.values(r.manual)].join(' ').toLowerCase().includes(q))continue;
       const v=r.values, now=k=>r.dates[k]===r.last?v[k]:undefined;
-      const flags={forti:now('FortiClient')==='не найдено в реестре',kes:now('Kaspersky Endpoint Security')==='не найдено в реестре',
+      const flags={version:Archive.versionCheck(now('Версия KES'),$('kes-min').value.trim())==='ниже минимума',forti:now('FortiClient')==='не найдено в реестре',kes:now('Kaspersky Endpoint Security')==='не найдено в реестре',
         bases:now('Базы Kaspersky')==='устарели',admin:now('Права администратора с UAC')==='да',
         fw:/ нет/.test(now('Брандмауэр')||''),unknown:['FortiClient','Kaspersky Endpoint Security','Права администратора с UAC','Брандмауэр'].some(k=>!now(k))};
       if(f&&!flags[f])continue;
@@ -90,6 +97,8 @@ const shelf=(()=>{
     for(const [k,v] of Object.entries(r.values))info.push(k+' — '+v+(r.dates[k]!==r.last?' (ранее, '+date(r.dates[k])+')':''));
     for(const k of ['FortiClient','Kaspersky Endpoint Security','Базы Kaspersky','1С','Права администратора с UAC','Брандмауэр','Активация Windows','Корпоративная почта'])
       if(!r.values[k]&&!r.manual[k])info.push(k+' — не определено');
+    const minimum=$('kes-min').value.trim();
+    if(minimum)info.push('KES, минимум '+minimum+' — '+Archive.versionCheck(r.dates['Версия KES']===r.last?r.values['Версия KES']:null,minimum));
     $('pc-info').value=info.join('\n');
     $('changes').textContent=(r.history.map(h=>date(h.at)+'\n'+h.changes.join('\n')).join('\n\n')||'Изменений не зафиксировано')+(r.dropped?'\nСтарых записей исключено — '+r.dropped:'');
     $('full-text').value=(r.reportAt!==r.last?'Сохранён полный отчёт от '+date(r.reportAt)+'. Свежие данные выше.\n\n':'')+formatTechnicalReport(d);

@@ -123,8 +123,12 @@
         <button id="pending-save" hidden>Сохранить текущий отчёт</button>
         <label><input type="checkbox" id="auto-save" checked> Сохранять новые проверки автоматически</label>
         <p class="muted small">Архив остаётся открытым для этой платы до закрытия вкладки или кнопки «Закрыть». Перед отключением дождись сообщения о сохранении.</p>
+        <details><summary>Минимальная версия Kaspersky Endpoint Security</summary>
+          <label>Корпоративный минимум на этом телефоне<input id="kes-min" inputmode="decimal" placeholder="Например, 12.8.0"></label>
+          <p class="muted small">Сравниваем с заданной версией. Актуальность баз определяется отдельно по данным Windows.</p>
+        </details>
         <input id="find-pc" type="search" placeholder="Имя ПК, номер, кабинет, сотрудник" aria-label="Поиск по архиву">
-        <select id="filter-pc" aria-label="Фильтр"><option value="">Все компьютеры</option><option value="forti">FortiClient не найден</option><option value="kes">KES не найден</option><option value="bases">Базы Kaspersky устарели</option><option value="admin">Администратор</option><option value="fw">Брандмауэр отключён хотя бы в одном профиле</option><option value="unknown">Нужно уточнить</option></select>
+        <select id="filter-pc" aria-label="Фильтр"><option value="">Все компьютеры</option><option value="forti">FortiClient не найден</option><option value="kes">KES не найден</option><option value="version">KES ниже минимума</option><option value="bases">Базы Kaspersky устарели</option><option value="admin">Администратор</option><option value="fw">Брандмауэр отключён хотя бы в одном профиле</option><option value="unknown">Нужно уточнить</option></select>
         <p id="pc-count" class="muted small"></p>
         <div id="pc-list"></div>
       </div>
