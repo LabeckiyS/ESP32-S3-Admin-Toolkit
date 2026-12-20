@@ -7,7 +7,7 @@ ASCII LF (`\n`), 115200 бод (виртуальный CDC игнорирует 
 ```
 PC             ESP32
 PAIR|RESET →   OK|PAIR_RESET (USB CDC only, followed by reboot)
-PING       →   PONG|0.8.0
+PING       →   PONG|0.9.0
 BEGIN|len|crc32hex  → READY
 DATA|0|HEX...       → ACK|0
 DATA|1|HEX...       → ACK|1
@@ -45,3 +45,5 @@ Browser sends an acknowledgment `A|seq` for each new valid `D` frame. If acknowl
 Transfer is intentionally conservative; throughput optimizations are planned for v0.2.
 
 В 0.8.0 чтение TX возвращает LINK|0.8 через защищённый GATT. Данные и статусы передаются уведомлениями только привязанному телефону.
+
+В 0.9.0 защищённое чтение TX возвращает LINK|0.9. Команда SD? читает сохранённый результат без повторной записи на карту. Ответ SD|0 означает ожидание. SD|state|fat|total|free содержит состояние 1–8 по порядку из README, тип FAT в десятичной записи (0 при отсутствии данных), общий и свободный объём в MiB шестнадцатеричными числами.

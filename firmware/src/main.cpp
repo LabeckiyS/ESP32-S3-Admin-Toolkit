@@ -1,5 +1,5 @@
 /*
- * ESP32-S3 Admin Toolkit, firmware 0.8.0
+ * ESP32-S3 Admin Toolkit, firmware 0.9.0
  * Original implementation. Bonded phone controls BLE input. No background script execution
  * or unattended HID keystrokes. BLE RUN explicitly triggers a read-only PowerShell collector on an unlocked workstation.
  *
@@ -16,6 +16,7 @@
 #include <NimBLEDevice.h>
 #include <Preferences.h>
 #include "phone_access.h"
+#include "card_check.h"
 #include <algorithm>
 #include <LittleFS.h>
 #include <Adafruit_GFX.h>
@@ -60,6 +61,7 @@ volatile bool requestGet = false;
 volatile bool requestStart = false;
 volatile bool requestStop = false;
 volatile int32_t ackedSeq = -1;
+volatile bool requestCard = false;
 volatile bool requestStatus = false;
 Preferences phonePrefs;
 bool prefsReady = false;
@@ -144,7 +146,7 @@ void closeUpload(bool removePartial) {
 }
 
 void usbCommand(const String &line) {
-  if (line == "PING") { usbReply("PONG|0.8.0"); return; }
+  if (line == "PING") { usbReply("PONG|0.9.0"); return; }
   if (line == "PAIR|RESET") {
     if (!prefsReady || phonePrefs.putBool("reset", true) != 1) {
       usbReply("ERR|PAIR_STORE"); return;
@@ -290,7 +292,7 @@ class ServerEvents : public NimBLEServerCallbacks {
       hasOwner = phonePrefs.putBytes("owner", &ownerId, sizeof(ownerId)) == sizeof(ownerId);
     }
     bleConnected = access == PhoneAccess::Resume || (access == PhoneAccess::Enroll && hasOwner);
-    bleTx->setValue(bleConnected ? "LINK|0.8" : "LOCKED");
+    bleTx->setValue(bleConnected ? "LINK|0.9" : "LOCKED");
     if (!bleConnected) NimBLEDevice::getServer()->disconnect(info);
   }
   void onDisconnect(NimBLEServer *, NimBLEConnInfo&, int) override {
@@ -298,6 +300,7 @@ class ServerEvents : public NimBLEServerCallbacks {
     activeHandle = BLE_HS_CONN_HANDLE_NONE;
     displayCode = 0;
     linkOpen = false;
+    requestCard = false;
     requestGet = requestStart = requestStop = requestStatus = requestEnglishRequired = false;
     ackedSeq = -1;
     ++connectionNumber;
@@ -337,6 +340,7 @@ class RxEvents : public NimBLECharacteristicCallbacks {
     if (s == "GET") requestGet = true;
     else if (s == "START") requestStart = true;
     else if (s == "STOP") requestStop = true;
+    else if (s == "SD?") requestCard = true;
     else if (s == "STATUS") requestStatus = true;
     else if (s == "RUN|RU") {
       // Never toggle the Windows input layout, even for legacy browser clients.
@@ -577,6 +581,10 @@ void pollTransfer() {
   if (!bleConnected) { if (transferActive) stopTransfer(); return; }
   if (requestStop) { requestStop = false; stopTransfer(); }
   if (requestGet) { requestGet = false; beginTransfer(); }
+  if (requestCard) {
+    requestCard = false;
+    notifyText(card::frame());
+  }
   if (requestStatus) {
     requestStatus = false;
     notifyText(reportSize ? String("S|") + reportSize : "S|0");
@@ -664,7 +672,7 @@ void renderDisplay(bool force = false) {
     display.setCursor(2, 12);
     display.print("ADMIN TOOLKIT");
     display.setCursor(2, 22);
-    display.print("  v0.8.0");
+    display.print("  v0.9.0");
     display.setTextColor(ST77XX_WHITE);
     display.setCursor(2, 37);
     display.print("USB: CDC");
@@ -675,6 +683,15 @@ void renderDisplay(bool force = false) {
   }
   drawChangedLine(49, String("BLE: ") + (bleConnected ? "linked" : "waiting"),
                   ST77XX_WHITE, cachedBle);
+  static String cachedCard, cachedSize, cachedTest;
+  const auto sd = card::state.load();
+  drawChangedLine(106, String("SD: ") + card::labels[sd],
+                  sd == card::Ready ? ST77XX_GREEN : ST77XX_YELLOW, cachedCard);
+  if (sd != card::Checking && card::totalMiB) {
+    drawChangedLine(119, String(card::totalMiB / 1024.0, 1) + " GiB", ST77XX_WHITE, cachedSize);
+    String type = card::fat ? String("FAT") + card::fat : String("FS ?");
+    drawChangedLine(132, type + (sd == card::Ready ? " R/W OK" : ""), ST77XX_WHITE, cachedTest);
+  }
   static String cachedCode;
   const uint32_t code = displayCode;
   drawChangedLine(94, code ? String("PIN ") + String(code) : String(""),
@@ -747,6 +764,7 @@ void setup() {
   advertising->enableScanResponse(true);
   advertising->setName(cfg::kName);
   advertising->start();
+  card::start();
   renderDisplay(true);
 }
 

@@ -245,3 +245,18 @@ test('returning to a known ESP reconnects without chooser or replay', async () =
   assert.equal(r.get('!!rx'), true);
   assert.deepEqual(r.env.writes, []);
 });
+
+test('card result shows verified storage and clears on disconnect', () => {
+  const r = makeRuntime();
+  const send = msg => r.send(new TextEncoder().encode(msg));
+  send('SD|1|32|7400|7000');
+  const field = r.elements.get('card-status');
+  assert.match(field.textContent, /FAT32.*28.00 из 29.00 GiB.*проверены/);
+  send('SD|1|32|10|20');
+  assert.match(field.textContent, /29.00/);
+  send('SD|2|0|0|0');
+  assert.match(field.textContent, /отсутствует/);
+  r.get('clearLink()');
+  assert.equal(field.hidden, true);
+  assert.deepEqual(r.env.writes, []);
+});

@@ -24,7 +24,7 @@ document.getElementById('reset-phone').addEventListener('click', async event => 
           if (newline >= 0) {
             const response = buffer.slice(0, newline).trim();
             buffer = buffer.slice(newline + 1);
-            if (response === expected) return;
+            if (expected.includes(response)) return;
             if (response.startsWith('ERR|')) throw new Error(response);
             continue;
           }
@@ -35,8 +35,8 @@ document.getElementById('reset-phone').addEventListener('click', async event => 
         throw new Error('Плата не подтвердила команду');
       } finally { clearTimeout(timer); }
     }
-    await exchange('PING', 'PONG|0.8.0');
-    await exchange('PAIR|RESET', 'OK|PAIR_RESET');
+    await exchange('PING', ['PONG|0.8.0', 'PONG|0.9.0']);
+    await exchange('PAIR|RESET', ['OK|PAIR_RESET']);
     status.textContent = 'Плата перезагружается. Подключи новый телефон и введи код с экрана платы.';
   } catch (error) {
     status.textContent = 'Сброс не подтверждён: ' + error.message;
