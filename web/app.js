@@ -64,6 +64,38 @@ function crc32(bytes) {
   }
   return (crc ^ 0xFFFFFFFF) >>> 0;
 }
+let cardTimer = null;
+function queryCard(attempt = 0) {
+  const ticket = generation;
+  if (attempt >= 12) {
+    $('card-status').textContent = 'microSD · результат пока недоступен. Проверь дисплей платы.';
+    return;
+  }
+  cardTimer = setTimeout(() => {
+    if (ticket === generation && rx) queryCard(attempt + 1);
+  }, 1500);
+  queueCommand('SD?').catch(() => {});
+}
+function showCard(message) {
+  const field = $('card-status');
+  const states = ['Идёт проверка…', 'Запись и чтение проверены', 'Карта отсутствует или не открывается',
+    'Не удалось прочитать параметры тома', 'Ошибка записи', 'Ошибка чтения',
+    'Данные при чтении не совпали', 'Не удалось удалить тестовый файл', 'Проверка не запустилась'];
+  if (message === 'SD|0') {
+    field.textContent = 'microSD · ' + states[0];
+    return;
+  }
+  const parts = /^SD[|]([1-8])[|](0|12|16|32)[|]([0-9A-F]{1,6})[|]([0-9A-F]{1,6})$/.exec(message);
+  if (!parts) return;
+  const total = parseInt(parts[3], 16), free = parseInt(parts[4], 16);
+  if (free > total || (parts[1] === '1' && !total)) return;
+  if (cardTimer !== null) clearTimeout(cardTimer);
+  cardTimer = null;
+  field.hidden = false;
+  const fs = parts[2] === '0' ? '' : 'FAT' + parts[2] + ' · ';
+  const size = total ? (free / 1024).toFixed(2) + ' из ' + (total / 1024).toFixed(2) + ' GiB свободно · ' : '';
+  field.textContent = 'microSD · ' + fs + size + states[parts[1]];
+}
 function onFrame(event) {
   const view = event.target.value;
   const buf = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
@@ -93,6 +125,7 @@ function onFrame(event) {
   }
   let message;
   try { message = decoder.decode(buf); } catch { log('Некорректный служебный BLE-пакет'); return; }
+  if (message.startsWith('SD|')) { showCard(message); return; }
   if (message === 'Q|OK' || message === 'Q|FULL') {
     if (typeof onKeyboardAck === 'function') onKeyboardAck(message === 'Q|OK');
     return;
@@ -165,6 +198,9 @@ function showReport(data) {
   $('summary').hidden = false;
 }
 function clearLink() {
+  if (cardTimer !== null) clearTimeout(cardTimer);
+  cardTimer = null;
+  $('card-status').hidden = true;
   ++generation;
   if (tx) tx.removeEventListener('characteristicvaluechanged', onFrame);
   rx = tx = current = null;
@@ -216,21 +252,26 @@ async function connect(manual = true) {
     const service = await gatt.getPrimaryService(SERVICE);
     const sender = await service.getCharacteristic(RX);
     const receiver = await service.getCharacteristic(TX);
+    let proof;
     if (receiver.properties.read) {
       status('Первое сопряжение? Введи код с экрана ESP32 в окне Android.', false);
       // Android can finish link encryption before the peripheral has persisted its bond.
-      let proof;
       for (let attempt = 0; attempt < 8 && ticket === generation; attempt++) {
         proof = decoder.decode(await receiver.readValue());
         if (proof !== 'LOCKED') break;
         await new Promise(resolve => setTimeout(resolve, 200));
       }
-      if (proof !== 'LINK|0.8') throw new Error('Телефон не привязан');
+      if (proof !== 'LINK|0.8' && proof !== 'LINK|0.9') throw new Error('Телефон не привязан');
     }
     await receiver.startNotifications();
     if (ticket !== generation || selected !== device || !gatt.connected) return;
     receiver.addEventListener('characteristicvaluechanged', onFrame);
     tx = receiver; rx = sender;
+    if (proof === 'LINK|0.9') {
+      $('card-status').hidden = false;
+      showCard('SD|0');
+      queryCard();
+    }
     remembered(selected.id);
     resumeWanted = true;
     retry = 0;
