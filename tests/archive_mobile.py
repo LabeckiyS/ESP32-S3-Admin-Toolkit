@@ -1,5 +1,5 @@
 import shutil
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright,expect
 from http.server import ThreadingHTTPServer,SimpleHTTPRequestHandler
 import threading
 class H(SimpleHTTPRequestHandler):
@@ -37,17 +37,17 @@ with sync_playwright() as p:
  page.click('#unlock');page.wait_for_selector('#shelf')
  for n in [1,2]:
   page.evaluate(f'testPC({n})')
-  page.wait_for_function("document.getElementById('vault-msg').textContent.startsWith('Сохранено')")
+  expect(page.locator("#vault-msg")).to_contain_text("Сохранено")
   page.click('#pc-list button');page.wait_for_selector('#pc-view')
   print(page.input_value('#pc-info')[:170], page.inner_text('#pc-count'))
   if n==1:
    page.click('#pc-view summary >> nth=0');page.fill('#meta2','Весовая');page.click('#edit')
-   page.wait_for_function("document.getElementById('vault-msg').textContent.includes('обновлена')")
+   expect(page.locator("#vault-msg")).to_contain_text("обновлена")
    page.evaluate("shelf.disconnect();shelf.connect(mock,'phone');shelf.ready()")
    page.wait_for_selector('#shelf')
  assert 'Весовая' in page.input_value('#pc-info') and '8 → 16' in page.text_content('#changes')
  assert page.evaluate('document.documentElement.scrollWidth')==360
  page.click('#remove-pc')
- page.wait_for_function("document.getElementById('pc-count').textContent.endsWith('из 0')")
+ expect(page.locator("#pc-count")).to_contain_text("из 0")
  print("UI OK")
  b.close()
