@@ -1,5 +1,5 @@
 /*
- * ESP32-S3 Admin Toolkit, firmware 0.9.0
+ * ESP32-S3 Admin Toolkit, firmware 0.10.0
  * Original implementation. Bonded phone controls BLE input. No background script execution
  * or unattended HID keystrokes. BLE RUN explicitly triggers a read-only PowerShell collector on an unlocked workstation.
  *
@@ -137,6 +137,7 @@ bool parseU32(const String &text, uint32_t &n, int base = 10) {
 }
 
 void notifyText(const String &s);
+#include "archive.h"
 void usbReply(const String &message) { Serial.println(message); }
 
 void closeUpload(bool removePartial) {
@@ -146,7 +147,7 @@ void closeUpload(bool removePartial) {
 }
 
 void usbCommand(const String &line) {
-  if (line == "PING") { usbReply("PONG|0.9.0"); return; }
+  if (line == "PING") { usbReply("PONG|0.10.0"); return; }
   if (line == "PAIR|RESET") {
     if (!prefsReady || phonePrefs.putBool("reset", true) != 1) {
       usbReply("ERR|PAIR_STORE"); return;
@@ -292,11 +293,12 @@ class ServerEvents : public NimBLEServerCallbacks {
       hasOwner = phonePrefs.putBytes("owner", &ownerId, sizeof(ownerId)) == sizeof(ownerId);
     }
     bleConnected = access == PhoneAccess::Resume || (access == PhoneAccess::Enroll && hasOwner);
-    bleTx->setValue(bleConnected ? "LINK|0.9" : "LOCKED");
+    bleTx->setValue(bleConnected ? "LINK|0.10" : "LOCKED");
     if (!bleConnected) NimBLEDevice::getServer()->disconnect(info);
   }
   void onDisconnect(NimBLEServer *, NimBLEConnInfo&, int) override {
     bleTx->setValue("LOCKED");
+    if (vault::channel) vault::channel->setValue("");
     activeHandle = BLE_HS_CONN_HANDLE_NONE;
     displayCode = 0;
     linkOpen = false;
@@ -672,7 +674,7 @@ void renderDisplay(bool force = false) {
     display.setCursor(2, 12);
     display.print("ADMIN TOOLKIT");
     display.setCursor(2, 22);
-    display.print("  v0.9.0");
+    display.print("  v0.10.0");
     display.setTextColor(ST77XX_WHITE);
     display.setCursor(2, 37);
     display.print("USB: CDC");
@@ -758,6 +760,7 @@ void setup() {
   rx->setCallbacks(new RxEvents());
   bleTx = service->createCharacteristic(cfg::kTx, NIMBLE_PROPERTY::NOTIFY | NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::READ_ENC | NIMBLE_PROPERTY::READ_AUTHEN);
   bleTx->setValue("LOCKED");
+  vault::setupChannel(service);
   service->start();
   advertising = NimBLEDevice::getAdvertising();
   advertising->addServiceUUID(cfg::kService);
@@ -785,6 +788,7 @@ void loop() {
   }
   pollAdvertisingRecovery();
   pollTransfer();
+  vault::poll();
   renderDisplay();
   delay(2);
 }
