@@ -1,6 +1,6 @@
 'use strict';
 const shelf=(()=>{
-  let service, deviceId, store, savedKey, candidate, selected, busy=false, seq=0, session=0, lastSaved;
+  let service, shared, deviceId, store, savedKey, candidate, selected, busy=false, seq=0, session=0, lastSaved;
   const manual=['ID наблюдения','Инвентарный номер','Рабочее место','ФИО сотрудника','Должность','Корпоративная почта','Активация Windows','Примечания'];
   const date=t=>new Date(t).toLocaleString('ru-RU');
   const msg=t=>{ $('vault-msg').textContent=t; $('archive-note').textContent=t; };
@@ -18,6 +18,36 @@ const shelf=(()=>{
     list();if(selected)view(selected.r,selected.d);
   };
   const rows=()=>Array.from(store.records.values(),v=>v.row).sort((a,b)=>Date.parse(b.last)-Date.parse(a.last));
+  function updateCount(){
+    const field=$('pass'),legacy=$('legacy-pass').checked;
+    field.placeholder=legacy?'Прежний пароль':'6 символов';
+    $('pass-count').textContent=legacy?'Только для существующих паспортов':Array.from(field.value).length+' из 6';
+  }
+  $('pass').oninput=()=>{
+    const field=$('pass');
+    if(!$('legacy-pass').checked && Array.from(field.value).length>6){
+      field.value=Array.from(field.value).slice(0,6).join('');
+      msg('Введены первые 6 символов. Для старого архива выбери прежний пароль.');
+    }
+    updateCount();
+  };
+  $('legacy-pass').onchange=()=>{$('pass').value='';updateCount();};
+  $('pass').onkeydown=e=>{if(e.key==='Enter')$('unlock').click();};
+  updateCount();
+  function sharedChannel(sender,receiver){
+    return {
+      release:()=>sender.writeValueWithResponse(Uint8Array.of(0xa5)),
+      async writeValueWithResponse(p){
+        const bytes=new Uint8Array(p.length+1);bytes[0]=0xa5;bytes.set(p,1);
+        await sender.writeValueWithResponse(bytes);
+      },
+      async readValue(){
+        const v=await receiver.readValue();
+        if(!v.byteLength||v.getUint8(0)!==0xa5)return new DataView(new ArrayBuffer(0));
+        return new DataView(v.buffer,v.byteOffset+1,v.byteLength-1);
+      }
+    };
+  }
   function exchange(channel,ticket){
     return async(op,id,arg,data=new Uint8Array())=>{
       const check=()=>{if(ticket!==session||!service)error('Подключение прервано');};
@@ -33,7 +63,7 @@ const shelf=(()=>{
         check();
         if(v.byteLength>=2&&v.getUint8(0)===seq){
           const status=v.getUint8(1);
-          if(status)error(['','Карта не готова. Проверь SD на дисплее.','Ошибка чтения или записи microSD','Данные изменились. Открой архив заново.'][status]||'Ошибка карты');
+          if(status)error(['','Карта не готова. Проверь SD на дисплее.','Ошибка чтения или записи microSD','Данные изменились. Открой архив заново.','Ключ на плате не найден. Для архива 0.10.0 выбери старый пароль.'][status]||'Ошибка карты');
           return new Uint8Array(v.buffer,v.byteOffset+2,v.byteLength-2).slice();
         }
         await new Promise(resolve=>setTimeout(resolve,35));
@@ -48,6 +78,7 @@ const shelf=(()=>{
     try{await fn(t);}
     catch(e){if(t===session)msg(e.message);}
     finally{
+      if(t===session&&shared)await shared.release().catch(()=>{});
       busy=false;
       for(const id of ['unlock','archive-save','lock','edit','remove-pc'])$(id).disabled=false;
       ui();
@@ -62,7 +93,7 @@ const shelf=(()=>{
     session++;store=null;clearView();
     if(forget)savedKey=null;
     $('pc-list').replaceChildren();$('pass').value=$('find-pc').value='';
-    $('gate').hidden=false;$('shelf').hidden=$('lock').hidden=true;
+    updateCount();$('gate').hidden=false;$('shelf').hidden=$('lock').hidden=true;
     msg('Архив закрыт');
   }
   function list(){
@@ -105,16 +136,24 @@ const shelf=(()=>{
     $('pc-view').scrollIntoView({block:'start'});
   }
   async function unlock(t){
-    if(!service)error('Подключи плату версии 0.10.0');
-    const pass=$('pass').value;$('pass').value='';
-    if(!savedKey&&pass.length<10)error('Укажи минимум 10 символов');
+    if(!service)error('Подключи плату с прошивкой 0.10.1');
+    const legacy=$('legacy-pass').checked,pass=$('pass').value;
+    if(!shared&&!legacy)error('Для кода из 6 символов обнови прошивку ESP32 до 0.10.1 через USB.');
+    if(!savedKey&&!legacy&&Array.from(pass).length!==6)error('Введи ровно 6 символов. Можно только цифры.');
+    if(!savedKey&&legacy&&pass.length<10)error('Введи прежний пароль целиком');
     msg('Читаю список паспортов…');
-    const channel=await service.getCharacteristic('6e400004-b5a3-f393-e0a9-e50e24dcca9e');
+    let channel=shared;
+    if(!channel){
+      try{channel=await service.getCharacteristic('6e400004-b5a3-f393-e0a9-e50e24dcca9e');}
+      catch{error('Телефон не видит канал архива. Обнови плату до 0.10.1 и заново открой панель.');}
+    }
     const s=new Archive.Store(exchange(channel,t),crc32);
     if(savedKey)Object.assign(s,savedKey);
-    await s.load(pass);
+    s.legacyOnly=legacy;
+    await s.load(pass,!legacy);
+    $('pass').value='';updateCount();
     if(t!==session)return;
-    if(!savedKey && !s.records.size && !confirm('Паспортов нет. Создать архив с введённым паролем при первой записи?')){msg('Создание отменено');return;}
+    if(!savedKey && !s.records.size && !confirm('Паспортов нет. Создать архив с этим кодом при первой записи?')){msg('Создание отменено');return;}
     savedKey={key:s.key,salt:s.salt};store=s;
     $('gate').hidden=true;$('lock').hidden=$('shelf').hidden=false;
     list();msg('Архив открыт');
@@ -170,12 +209,13 @@ const shelf=(()=>{
     };
   }
   return {reset,
-    connect(s,id){
+    connect(s,id,sender,receiver){
+      shared=sender&&receiver?sharedChannel(sender,receiver):null;
       if(deviceId!==id)savedKey=null;
       deviceId=id;service=s;
     },
-    ready(){if(savedKey&&!store&&!busy)run(unlock);},
-    disconnect(){service=null;close(false);reset();},
+    ready(){if(savedKey&&!store&&!busy)run(unlock);else if(!store&&!busy)msg(shared?'Введи код архива':'Для нового архива обнови прошивку до 0.10.1');},
+    disconnect(){shared=null;service=null;close(false);reset();},
     received(d,fresh){
       if(!service||d.collectedAt===lastSaved)return;
       candidate=d;$('archive-save').hidden=false;

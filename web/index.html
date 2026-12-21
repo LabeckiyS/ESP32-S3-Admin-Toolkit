@@ -6,7 +6,7 @@
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'none'; img-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Admin Toolkit S3 — клавиатура и диагностика</title>
-<link rel="stylesheet" href="style.css?v=0100">
+<link rel="stylesheet" href="style.css?v=0101">
 </head>
 <body>
 <main>
@@ -114,11 +114,13 @@
     <section class="card">
       <div class="toolbar"><h2>Паспорта на microSD</h2><button class="secondary" id="lock" hidden>Закрыть</button></div>
       <div id="gate">
-        <p class="muted small">Первый сохранённый паспорт задаст пароль карты. Минимум 10 символов. Сохрани его отдельно, восстановить пароль нельзя. Bluetooth PIN остаётся прежним.</p>
-        <input id="pass" type="password" placeholder="Пароль архива" autocomplete="off" aria-label="Пароль архива">
+        <p class="muted small">Код архива — ровно 6 символов. Подойдут и просто 6 цифр. Код выбираешь сам, он отдельный от Bluetooth PIN. Для открытия нужны код и эта плата. Не стирай её память.</p>
+        <input id="pass" type="password" placeholder="6 символов" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Код архива">
+        <label class="muted small"><input type="checkbox" id="legacy-pass"> Старый пароль архива 0.10.0</label>
+        <p id="pass-count" class="muted small"></p>
         <button id="unlock">Открыть архив</button>
       </div>
-      <p id="vault-msg" role="status">Нужна подключённая плата 0.10.0 с картой microSD.</p>
+      <p id="vault-msg" role="status">Нужна подключённая плата 0.10.1 с картой microSD.</p>
       <div id="shelf" hidden>
         <button id="pending-save" hidden>Сохранить текущий отчёт</button>
         <label><input type="checkbox" id="auto-save" checked> Сохранять новые проверки автоматически</label>
@@ -146,9 +148,9 @@
   <p class="foot">Панель загружается с GitHub Pages, но текст клавиатуры и отчёты по сети GitHub не отправляются: обмен с прибором идёт напрямую через Web Bluetooth.</p>
 </main>
 <script src="report.js?v=071" defer></script>
-<script src="archive.js?v=0100" defer></script>
-<script src="app.js?v=0100" defer></script>
-<script src="shelf.js?v=0100" defer></script>
+<script src="archive.js?v=0101" defer></script>
+<script src="app.js?v=0101" defer></script>
+<script src="shelf.js?v=0101" defer></script>
 <script src="keyboard.js?v=080" defer></script>
 </body>
 </html>

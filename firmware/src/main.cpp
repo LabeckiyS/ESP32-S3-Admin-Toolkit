@@ -1,5 +1,5 @@
 /*
- * ESP32-S3 Admin Toolkit, firmware 0.10.0
+ * ESP32-S3 Admin Toolkit, firmware 0.10.1
  * Original implementation. Bonded phone controls BLE input. No background script execution
  * or unattended HID keystrokes. BLE RUN explicitly triggers a read-only PowerShell collector on an unlocked workstation.
  *
@@ -147,7 +147,7 @@ void closeUpload(bool removePartial) {
 }
 
 void usbCommand(const String &line) {
-  if (line == "PING") { usbReply("PONG|0.10.0"); return; }
+  if (line == "PING") { usbReply("PONG|0.10.1"); return; }
   if (line == "PAIR|RESET") {
     if (!prefsReady || phonePrefs.putBool("reset", true) != 1) {
       usbReply("ERR|PAIR_STORE"); return;
@@ -293,12 +293,11 @@ class ServerEvents : public NimBLEServerCallbacks {
       hasOwner = phonePrefs.putBytes("owner", &ownerId, sizeof(ownerId)) == sizeof(ownerId);
     }
     bleConnected = access == PhoneAccess::Resume || (access == PhoneAccess::Enroll && hasOwner);
-    bleTx->setValue(bleConnected ? "LINK|0.10" : "LOCKED");
+    bleTx->setValue(bleConnected ? "LINK|0.10.1" : "LOCKED");
     if (!bleConnected) NimBLEDevice::getServer()->disconnect(info);
   }
   void onDisconnect(NimBLEServer *, NimBLEConnInfo&, int) override {
     bleTx->setValue("LOCKED");
-    if (vault::channel) vault::channel->setValue("");
     activeHandle = BLE_HS_CONN_HANDLE_NONE;
     displayCode = 0;
     linkOpen = false;
@@ -316,12 +315,22 @@ class ServerEvents : public NimBLEServerCallbacks {
     utf8Lead = 0;
   }
 };
+class TxAccess : public NimBLECharacteristicCallbacks {
+  void onRead(NimBLECharacteristic *c, NimBLEConnInfo& info) override {
+    if (!bleConnected || resetPending || info.getConnHandle()!=activeHandle ||
+        !info.isEncrypted() || !info.isAuthenticated() || !sameOwner(info.getIdAddress()))
+      c->setValue("LOCKED");
+  }
+};
 class RxEvents : public NimBLECharacteristicCallbacks {
   void onWrite(NimBLECharacteristic *c, NimBLEConnInfo& info) override {
     if (!bleConnected || resetPending || info.getConnHandle() != activeHandle ||
         !info.isEncrypted() || !info.isAuthenticated() || !sameOwner(info.getIdAddress())) return;
     std::string bytes = c->getValue();
-    if (bytes.empty() || bytes.size() > 32) return;
+    if (bytes.empty()) return;
+    if (bytes.size()==1 && uint8_t(bytes[0])==0xa5) { bleTx->setValue("LINK|0.10.1"); return; }
+    if (uint8_t(bytes[0])==0xa5) { vault::receive(bytes,info); return; }
+    if (bytes.size()>32) return;
     const uint8_t first = static_cast<uint8_t>(bytes[0]);
     // All HID work occurs in the application loop, never the BLE callback.
     // Acknowledgment is emitted only after a text chunk has actually been typed.
@@ -674,7 +683,7 @@ void renderDisplay(bool force = false) {
     display.setCursor(2, 12);
     display.print("ADMIN TOOLKIT");
     display.setCursor(2, 22);
-    display.print("  v0.10.0");
+    display.print("  v0.10.1");
     display.setTextColor(ST77XX_WHITE);
     display.setCursor(2, 37);
     display.print("USB: CDC");
@@ -760,7 +769,8 @@ void setup() {
   rx->setCallbacks(new RxEvents());
   bleTx = service->createCharacteristic(cfg::kTx, NIMBLE_PROPERTY::NOTIFY | NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::READ_ENC | NIMBLE_PROPERTY::READ_AUTHEN);
   bleTx->setValue("LOCKED");
-  vault::setupChannel(service);
+  bleTx->setCallbacks(new TxAccess());
+  vault::setupChannel();
   service->start();
   advertising = NimBLEDevice::getAdvertising();
   advertising->addServiceUUID(cfg::kService);
