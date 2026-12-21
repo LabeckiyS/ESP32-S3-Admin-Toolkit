@@ -15,10 +15,14 @@ with sync_playwright() as p:
  page.goto(f'http://127.0.0.1:{server.server_port}/web/')
  page.evaluate("""()=>{
  const files={};let ans,tmp;
- window.mock={getCharacteristic:async()=>({
- writeValueWithResponse:async p=>{
+ window.mock={
+ writeValueWithResponse:async packet=>{
+ if(packet[0]!==165)throw Error('wrong archive channel');
+ if(packet.length===1)return;
+ const p=packet.slice(1);
  const op=String.fromCharCode(p[0]),id=p[2],arg=new DataView(p.buffer).getUint32(3,true);
  let body=new Uint8Array();
+ if(op==='K')body=new Uint8Array(32).fill(42);
  if(op==='L'){body=new Uint8Array(32);if(files[1])body[0]=2}
  if(op==='W')tmp.set(p.slice(7),arg);
  if(['B','U'].includes(op))tmp=new Uint8Array(arg);
@@ -27,13 +31,15 @@ with sync_playwright() as p:
  new DataView(body.buffer).setUint32(0,buf.length,true);body.set(buf.slice(arg,arg+480),4)}
  if(op==='C')files[id]=tmp;
  if(op==='X')delete files[id];
- ans=new DataView(Uint8Array.from([p[1],0,...body]).buffer)
- },readValue:async()=>ans})};
- shelf.connect(mock,'phone');
+ ans=new DataView(Uint8Array.from([165,p[1],0,...body]).buffer)
+ },readValue:async()=>ans};
+ shelf.connect(mock,'phone',mock,mock);
  window.testPC=n=>shelf.received({mode:'full',schemaVersion:2,collectedAt:new Date(1760000000000+10000*n).toISOString(),system:{computerName:'Лаборатория',uuid:'68476b66-38fe-44bd-bc33-b7dc005c2516'},ram:[{CapacityBytes:n*8*2**30}]},true)
  }""")
  page.click('#tab-archive')
- page.fill('#pass','password-123')
+ page.fill('#pass','аБ2!99x')
+ assert page.input_value('#pass')=='аБ2!99'
+ page.fill('#pass','001239')
  page.click('#unlock');page.wait_for_selector('#shelf')
  for n in [1,2]:
   page.evaluate(f'testPC({n})')
@@ -43,10 +49,17 @@ with sync_playwright() as p:
   if n==1:
    page.click('#pc-view summary >> nth=0');page.fill('#meta2','Весовая');page.click('#edit')
    expect(page.locator("#vault-msg")).to_contain_text("обновлена")
-   page.evaluate("shelf.disconnect();shelf.connect(mock,'phone');shelf.ready()")
+   page.evaluate("shelf.disconnect();shelf.connect(mock,'phone',mock,mock);shelf.ready()")
    page.wait_for_selector('#shelf')
  assert 'Весовая' in page.input_value('#pc-info') and '8 → 16' in page.text_content('#changes')
  assert page.evaluate('document.documentElement.scrollWidth')==360
+ page.click('#lock')
+ page.fill('#pass','001238')
+ page.click('#unlock')
+ expect(page.locator('#vault-msg')).to_contain_text('Неверный')
+ page.fill('#pass','001239')
+ page.click('#unlock')
+ page.click('#pc-list button')
  page.click('#remove-pc')
  expect(page.locator("#pc-count")).to_contain_text("из 0")
  print("UI OK")

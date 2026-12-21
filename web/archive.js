@@ -61,10 +61,20 @@ const Archive = (() => {
         if(at===size)return data;
       }
     }
-    async load(pass){
+    async load(pass,shortCode=false){
       const bits=await this.call('L',0,0);
       if(bits.length!==32&&bits.length!==34)fail('Не удалось получить список');
       this.chunk=bits.length===34?Math.min(440,Math.max(13,bits[32]+256*bits[33]-10)):160;
+      const empty=!bits.slice(0,32).some(Boolean);
+      if(shortCode && !this.key){
+        if(Array.from(pass).length!==6)fail('Введи ровно 6 символов');
+        const factor=await this.call('K',0,empty?1:0);
+        if(factor.length!==32)fail('Не удалось получить ключ платы');
+        pass='ATK2/'+Array.from(factor,x=>x.toString(16).padStart(2,'0')).join('')+'/'+pass;
+        factor.fill(0);
+      }else if(!this.key && empty && !shortCode && this.legacyOnly){
+        fail('Архив пуст. Сними отметку старого пароля и задай код из 6 символов.');
+      }
       const list=new Map();
       for(let id=1;id<=255;id++){
         if(!(bits[id>>3]&(1<<(id%8))))continue;

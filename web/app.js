@@ -263,14 +263,15 @@ async function connect(manual = true) {
         if (proof !== 'LOCKED') break;
         await new Promise(resolve => setTimeout(resolve, 200));
       }
-      if (proof !== 'LINK|0.8' && proof !== 'LINK|0.9' && proof !== 'LINK|0.10') throw new Error('Телефон не привязан');
+      if (proof !== 'LINK|0.8' && proof !== 'LINK|0.9' && proof !== 'LINK|0.10' && proof !== 'LINK|0.10.1') throw new Error('Телефон не привязан');
     }
     await receiver.startNotifications();
     if (ticket !== generation || selected !== device || !gatt.connected) return;
     receiver.addEventListener('characteristicvaluechanged', onFrame);
     tx = receiver; rx = sender;
-    if (proof === 'LINK|0.10') shelf.connect(service,selected.id);
-    if (proof === 'LINK|0.9' || proof === 'LINK|0.10') {
+    if (proof === 'LINK|0.10.1') shelf.connect(service,selected.id,sender,receiver);
+    else if (proof === 'LINK|0.10') shelf.connect(service,selected.id);
+    if (proof === 'LINK|0.9' || proof === 'LINK|0.10' || proof === 'LINK|0.10.1') {
       $('card-status').hidden = false;
       showCard('SD|0');
       queryCard();

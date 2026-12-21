@@ -65,3 +65,13 @@ test('KES comparison uses numeric components and excludes unknown versions',()=>
   assert.equal(versionCheck(undefined,'12.8'),'не определено');
   assert.equal(versionCheck('12.8',''),'');
 });
+test('short code counts characters, keeps leading zeroes, binds to board, no creation in legacy mode',async()=>{
+  const io=async op=>new Uint8Array(32).fill(op==='K'?27:0);
+  for(const pin of ['000012','яZ1!а2','😃12345']){
+    const s=await new Store(io,()=>0).load(pin,true);
+    assert.ok(s.key);
+  }
+  for(const pin of ['12345','1234567'])await assert.rejects(new Store(io,()=>0).load(pin,true));
+  const s=new Store(io,()=>0);s.legacyOnly=true;
+  await assert.rejects(s.load('password123'));
+});

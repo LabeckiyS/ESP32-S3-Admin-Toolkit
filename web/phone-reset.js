@@ -35,7 +35,7 @@ document.getElementById('reset-phone').addEventListener('click', async event => 
         throw new Error('Плата не подтвердила команду');
       } finally { clearTimeout(timer); }
     }
-    await exchange('PING', ['PONG|0.8.0', 'PONG|0.9.0', 'PONG|0.10.0']);
+    await exchange('PING', ['PONG|0.8.0', 'PONG|0.9.0', 'PONG|0.10.0', 'PONG|0.10.1']);
     await exchange('PAIR|RESET', ['OK|PAIR_RESET']);
     status.textContent = 'Плата перезагружается. Подключи новый телефон и введи код с экрана платы.';
   } catch (error) {

@@ -5,7 +5,7 @@
 namespace vault {
 constexpr size_t limit = 98304;
 constexpr char folder[] = "/ATK10";
-NimBLECharacteristic *channel = nullptr;
+
 struct Packet { uint32_t epoch; uint16_t size, mtu; uint8_t bytes[512]; };
 QueueHandle_t inbox = nullptr;
 uint8_t pending = 0;
@@ -13,32 +13,35 @@ uint32_t expected = 0, offset = 0, epoch = 0;
 uint32_t crc = 0xffffffffU;
 bool initialized = false;
 
-bool allowed(NimBLEConnInfo &i) {
-  return bleConnected && !resetPending && i.getConnHandle()==activeHandle &&
-         i.isEncrypted() && i.isAuthenticated() && sameOwner(i.getIdAddress());
+// Called only after RxEvents has verified the bonded owner and encrypted link.
+// A distinct binary prefix keeps archive traffic out of the input handlers.
+void receive(const std::string& v, NimBLEConnInfo& i) {
+  if (!inbox || v.size()<8 || v.size()>512) return;
+  bleTx->setValue("WAIT");
+  Packet p{};
+  p.epoch=connectionNumber;
+  p.size=v.size()-1;
+  p.mtu=i.getMTU();
+  memcpy(p.bytes,v.data()+1,p.size);
+  xQueueSend(inbox,&p,0);
 }
-class Mailbox : public NimBLECharacteristicCallbacks {
-  void onRead(NimBLECharacteristic *c, NimBLEConnInfo &i) override {
-    if (!allowed(i)) c->setValue("");
+void setupChannel() { inbox=xQueueCreate(1,sizeof(Packet)); }
+
+// Additional random factor for new six-character archives. Independent of
+// the phone pairing, kept off the removable media and never logged.
+int factor(uint8_t *out,bool create) {
+  if (!fsReady) return -4;
+  const char* name="/archive.key";
+  if (!LittleFS.exists(name)) {
+    if (!create) return -4;
+    esp_fill_random(out,32);
+    File f=LittleFS.open("/vault.tmp",FILE_WRITE);
+    if (!f || f.write(out,32)!=32) return -4;
+    f.close();
+    if (!LittleFS.rename("/vault.tmp",name)) return -4;
   }
-  void onWrite(NimBLECharacteristic *c, NimBLEConnInfo &i) override {
-    auto v = c->getValue();
-    c->setValue("");
-    if (!allowed(i) || !inbox || v.size()<7 || v.size()>512) return;
-    Packet p{};
-    p.epoch=connectionNumber;
-    p.size=v.size();
-    p.mtu=i.getMTU();
-    memcpy(p.bytes,v.data(),p.size);
-    xQueueSend(inbox,&p,0);
-  }
-};
-void setupChannel(NimBLEService *svc) {
-  inbox=xQueueCreate(1,sizeof(Packet));
-  channel=svc->createCharacteristic("6e400004-b5a3-f393-e0a9-e50e24dcca9e",
-    NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::READ_ENC | NIMBLE_PROPERTY::READ_AUTHEN |
-    NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_ENC | NIMBLE_PROPERTY::WRITE_AUTHEN,512);
-  channel->setCallbacks(new Mailbox());
+  File f=LittleFS.open(name,FILE_READ);
+  return f && f.size()==32 && f.read(out,32)==32 ? 32 : -4;
 }
 String path(uint8_t id, const char* ext) {
   char name[32];
@@ -61,6 +64,7 @@ int process(const Packet& p,uint8_t *out) {
   const uint8_t id=p.bytes[2];
   uint32_t arg;
   memcpy(&arg,p.bytes+3,4);
+  if (op=='K') return factor(out,arg==1);
   if (op=='L') {
     File dir=SD_MMC.open(folder);
     if (!dir || !dir.isDirectory()) return -2;
@@ -72,7 +76,8 @@ int process(const Packet& p,uint8_t *out) {
           (name==path(n,"ATK").substring(7) || name==path(n,"BAK").substring(7)))
         out[n/8]|=1U<<(n%8);
     }
-    memcpy(out+32,&p.mtu,2);
+    uint16_t effective=p.mtu-1;
+    memcpy(out+32,&effective,2);
     return 34;
   }
   if (!id) return -2;
@@ -118,9 +123,10 @@ void poll() {
   static Packet p;
   static uint8_t reply[512];
   if (!inbox || !xQueueReceive(inbox,&p,0) || !bleConnected || p.epoch!=epoch || resetPending) return;
-  int n=process(p,reply+2);
-  reply[0]=p.bytes[1]; reply[1]=n<0 ? -n : 0;
+  int n=process(p,reply+3);
+  reply[0]=0xa5; reply[1]=p.bytes[1]; reply[2]=n<0 ? -n : 0;
   if (bleConnected && connectionNumber==epoch && !resetPending)
-    channel->setValue(reply,2+(n<0?0:n));
+    bleTx->setValue(reply,3+(n<0?0:n));
+  memset(reply,0,sizeof(reply));
 }
 }
